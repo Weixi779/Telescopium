@@ -10,6 +10,10 @@ import Testing
 import Foundation
 @testable import Telescopium
 
+private extension TelemetryCategory {
+    static let playback: Self = "playback"
+}
+
 private struct CallbackRecorder: LogRecording {
     let onRecord: @Sendable (LogRecord) -> Void
 
@@ -68,6 +72,50 @@ private struct SpanIDEnricher: LogEnricher {
 
 @Suite(.serialized)
 struct LoggerTests {
+
+    @Test("Typed and runtime string categories use the same logger normalization")
+    func categoryNormalization() {
+        let exporter = CaptureExporter()
+        let recorder = LogRecorder(exporters: [exporter])
+        let runtimeName = " playback "
+        let typed: TelemetryCategory = " playback "
+        Logger(category: runtimeName, recorder: recorder).info("String")
+        Logger(category: typed, recorder: recorder).info("Typed")
+        Logger(category: TelemetryCategory(rawValue: "  "), recorder: recorder).info("Blank")
+
+        #expect(exporter.records.map(\.category) == ["playback", "playback", "Default"])
+    }
+
+    @Test("A module's dot-syntax category works for both logger and record initializers")
+    func moduleCategory() throws {
+        let exporter = CaptureExporter()
+        Logger(category: .playback, recorder: LogRecorder(exporters: [exporter])).info("Playing")
+        let logged = try #require(exporter.records.first)
+        let record = LogRecord(
+            timestamp: logged.timestamp,
+            level: .info,
+            category: .playback,
+            subsystem: logged.subsystem,
+            message: "Playing",
+            location: logged.location,
+            metadata: [:],
+        )
+        #expect(logged.category == .playback)
+        #expect(record.category == logged.category)
+    }
+
+    @Test("Log records read and write the original string category without normalizing it")
+    func categoryWireFormat() throws {
+        let legacy = """
+        {"timestamp":0,"level":"info","category":" Playback ","subsystem":"app","message":"Start",
+         "location":{"fileID":"Player","function":"play","line":1,"column":1},"metadata":{}}
+        """
+        let record = try JSONDecoder().decode(LogRecord.self, from: Data(legacy.utf8))
+        #expect(record.category.rawValue == " Playback ")
+        let encoded = try JSONEncoder().encode(record)
+        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["category"] as? String == " Playback ")
+    }
 
     @Test("Logger struct initialization with string category")
     func testLoggerInitWithString() async throws {

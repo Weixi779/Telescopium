@@ -42,9 +42,13 @@ let tracer = TelescopiumTracer(exporter: TimingExporter())
 Trace.register(tracer: tracer)
 ```
 
-首次结束时，exporter 会在结束调用的线程上同步收到一条完整的 `SpanRecord`。不同 span 可以并发结束。分析经过的时长用 `duration`，对齐其他事件发生的时间用墙钟时间 `startTime` 和 `endTime`。记录还包含操作名称与 kind、上下文、可选的父 span ID、有序事件、metadata 和可选的 `ErrorInfo`。记录和事件都遵循 `Codable`、`Equatable`。
+首次结束时，exporter 会在结束调用的线程上同步收到一条完整的 `SpanRecord`。不同 span 可以并发结束。分析经过的时长用 `duration`，对齐其他事件发生的时间用墙钟时间 `startTime` 和 `endTime`。记录还包含操作名称、可选的分类、kind、上下文、可选的父 span ID、有序事件、metadata 和可选的 `ErrorInfo`。记录和事件都遵循 `Codable`、`Equatable`。
 
 后端 SDK 需要创建自己的活跃 span 时，可以实现 `Tracer` 并注册该实现。`startSpan(_:ofKind:parent:)` 收到当前作用域的父上下文，返回遵循 `Span` 的句柄。句柄公开新上下文，并把 `setMetadata`、`addEvent` 转发给 SDK。`endSpan(_:throwing:)` 收到同一具体类型的句柄，操作抛错时还会收到原始错误。[为何从创建时接入](design_CN.md#谁创建活跃-span)
+
+自定义 tracer 需要读取调用方传入的分类时，实现 `startSpan(_:category:ofKind:parent:)`。它的默认实现转发到 `startSpan(_:ofKind:parent:)`，已有 tracer 也可以处理带分类的调用。
+
+从 0.1.0 迁移时，如果保存了旧版同步 `withSpan` 的函数引用，可以用 `{ name, kind, work in try withSpan(name, ofKind: kind, work) }` 适配原签名。普通调用保持原有写法。
 
 ## 跨回调持有 span
 

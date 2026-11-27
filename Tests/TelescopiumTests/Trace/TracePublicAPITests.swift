@@ -19,7 +19,7 @@ struct TracePublicAPITests {
         let exporter = CapturingSpanExporter()
         let tracer: any Tracer = TelescopiumTracer(exporter: exporter)
 
-        let result = await tracer.withSpan("Edit") { outer in
+        let result = await tracer.withSpan("Edit", category: "editor") { outer in
             await Task.yield()
             MainActor.assertIsolated()
             tracer.withSpan("Read") { inner in
@@ -32,6 +32,7 @@ struct TracePublicAPITests {
         #expect(result === draft)
         let records = exporter.records
         #expect(records.map(\.name) == ["Read", "Edit"])
+        #expect(records.map(\.category) == [.default, "editor"])
         #expect(records.map(\.kind) == [.internal, .internal])
     }
 
@@ -57,6 +58,11 @@ struct TracePublicAPITests {
 
         let data = try JSONEncoder().encode(record)
         #expect(try JSONDecoder().decode(SpanRecord.self, from: data) == record)
+        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(fields.removeValue(forKey: "category") as? String == "Default")
+        let legacy = try JSONDecoder().decode(SpanRecord.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(legacy.category == nil)
+        #expect(legacy.context == context)
     }
 
     @Test("A completed request round-trips with its parent, ordered events, metadata, and error")
@@ -66,6 +72,7 @@ struct TracePublicAPITests {
         let end = start.addingTimeInterval(1)
         let record = SpanRecord(
             name: "GET /orders",
+            category: "orders",
             kind: .client,
             context: parent.child(),
             parentSpanId: parent.traceParent.spanId,
@@ -81,6 +88,8 @@ struct TracePublicAPITests {
         )
 
         let data = try JSONEncoder().encode(record)
+        let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(fields["category"] as? String == "orders")
         #expect(try JSONDecoder().decode(SpanRecord.self, from: data) == record)
     }
 }

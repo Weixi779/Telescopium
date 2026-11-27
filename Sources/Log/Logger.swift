@@ -13,8 +13,8 @@ import Foundation
 /// All five levels capture the caller's file, function, line, and column and accept an optional error.
 public struct Logger: Sendable {
     private static let subsystem = Bundle.main.bundleIdentifier ?? "app"
-    public static let defaultCategory = "Default"
-    private let category: String
+    public static let defaultCategory: TelemetryCategory = .default
+    private let category: TelemetryCategory
     private let explicitRecorder: (any LogRecording)?
 
     /// Metadata applied to every record from this logger.
@@ -23,18 +23,22 @@ public struct Logger: Sendable {
     /// Creates a logger whose default fields can be overridden per record.
     /// Supply a recorder to bind it to this logger. Omit it to follow the application recorder on each call.
     public init(
-        category: String = Logger.defaultCategory,
+        category: TelemetryCategory = Logger.defaultCategory,
         metadata: [String: Any] = [:],
         recorder: (any LogRecording)? = nil,
     ) {
-        self.category = Self.normalizedCategory(category)
+        let trimmed = category.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.category = trimmed.isEmpty ? Self.defaultCategory : TelemetryCategory(rawValue: trimmed)
         self.defaultMetadata = Metadata(converting: metadata)
         self.explicitRecorder = recorder
     }
 
-    private static func normalizedCategory(_ category: String) -> String {
-        let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? defaultCategory : trimmed
+    public init(
+        category: String,
+        metadata: [String: Any] = [:],
+        recorder: (any LogRecording)? = nil,
+    ) {
+        self.init(category: TelemetryCategory(rawValue: category), metadata: metadata, recorder: recorder)
     }
 
     private func emitRecord(

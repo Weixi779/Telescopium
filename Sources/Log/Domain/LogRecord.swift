@@ -12,7 +12,7 @@ import Foundation
 public struct LogRecord: Sendable, Equatable, Codable {
     public let timestamp: Date
     public let level: LogLevel
-    public let category: String
+    public let category: TelemetryCategory
     public let subsystem: String
     public var message: String
     public let location: LogSourceLocation
@@ -25,6 +25,30 @@ public struct LogRecord: Sendable, Equatable, Codable {
         timestamp: Date,
         level: LogLevel,
         category: String,
+        subsystem: String,
+        message: String,
+        location: LogSourceLocation,
+        error: ErrorInfo? = nil,
+        metadata: Metadata,
+        traceParent: TraceParent? = nil,
+    ) {
+        self.init(
+            timestamp: timestamp,
+            level: level,
+            category: TelemetryCategory(rawValue: category),
+            subsystem: subsystem,
+            message: message,
+            location: location,
+            error: error,
+            metadata: metadata,
+            traceParent: traceParent,
+        )
+    }
+
+    public init(
+        timestamp: Date,
+        level: LogLevel,
+        category: TelemetryCategory,
         subsystem: String,
         message: String,
         location: LogSourceLocation,

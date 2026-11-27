@@ -109,6 +109,7 @@ struct TelescopiumTracerTests {
         let startInstant = now.advanced(by: .seconds(-3))
         let span = TelescopiumSpan(
             name: "Request",
+            category: .default,
             kind: .client,
             context: .root(),
             parentSpanId: nil,

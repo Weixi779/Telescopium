@@ -42,9 +42,13 @@ let tracer = TelescopiumTracer(exporter: TimingExporter())
 Trace.register(tracer: tracer)
 ```
 
-The first end delivers one completed `SpanRecord` synchronously on the calling thread. Different spans can finish concurrently. Use `duration` for elapsed time and `startTime` / `endTime` for wall-clock correlation. The record includes the operation name and kind, context, optional parent span ID, ordered events, metadata, and optional `ErrorInfo`. Both the record and its events support `Codable` and `Equatable`.
+The first end delivers one completed `SpanRecord` synchronously on the calling thread. Different spans can finish concurrently. Use `duration` for elapsed time and `startTime` / `endTime` for wall-clock correlation. The record includes the operation name, optional category, kind, context, optional parent span ID, ordered events, metadata, and optional `ErrorInfo`. Both the record and its events support `Codable` and `Equatable`.
 
 If a backend must create its own live span, implement `Tracer` and register that implementation instead. Its `startSpan(_:ofKind:parent:)` receives the parent from the scope. Return a handle conforming to `Span` that exposes the new context and forwards `setMetadata` and `addEvent`. Its `endSpan(_:throwing:)` receives that same concrete handle and the original error, if any. See the [design decision](design.md#who-creates-the-live-span).
+
+To consume the caller's category, implement `startSpan(_:category:ofKind:parent:)` on the tracer. Its default implementation forwards to `startSpan(_:ofKind:parent:)`, so existing tracers can handle categorized calls.
+
+When migrating a stored 0.1.0 function reference, adapt the previous signature with `{ name, kind, work in try withSpan(name, ofKind: kind, work) }`. Direct calls keep the same syntax.
 
 ## Keep a span across callbacks
 
