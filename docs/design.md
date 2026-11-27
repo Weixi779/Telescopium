@@ -28,15 +28,17 @@ flowchart LR
 
 ## Who creates the live span?
 
-A destination that needs the final duration, metadata, or error can implement `SpanExporter`. A tracing SDK that chooses a span ID or sampling decision at the start of a request needs to create the live span itself. By the time an exporter receives a record, a child may already have sent the original ID across the network. `Tracer` gives the adapter that earlier entry point and associates it with its concrete `Span` type. [Tracer protocol](../Sources/Trace/Protocols/Tracer.swift) · [Exporter protocol](../Sources/Trace/Protocols/SpanExporter.swift)
+A destination that needs the final duration, metadata, or error can implement `SpanExporter`. To choose which roots to sample, supply a `TraceSampler` to the built-in tracer. An SDK that assigns its own span IDs needs to participate at span creation. By the time an exporter receives a record, a child may already have sent the original ID across the network. `Tracer` gives the adapter that earlier entry point and associates it with its concrete `Span` type. [Sampler protocol](../Sources/Trace/Sampling/TraceSampler.swift) · [Tracer protocol](../Sources/Trace/Protocols/Tracer.swift) · [Exporter protocol](../Sources/Trace/Protocols/SpanExporter.swift)
 
 The built-in tracer creates a shared `TelescopiumSpan` object so multiple holders can contribute to one operation. With an exporter, the first end takes its recording under a lock. The winner creates an immutable `SpanRecord`, converts the error to `ErrorInfo`, and calls the exporter after unlocking. A concurrent end cannot deliver a second record, and user code in an error description or exporter can run without holding the span lock. Wall-clock dates locate the operation on a timeline. A continuous clock measures elapsed time across wall-clock adjustments. [Active span](../Sources/Trace/Tracer/TelescopiumSpan.swift) · [Concurrency and clock tests](../Tests/TelescopiumTests/Trace/TelescopiumTracerTests.swift)
 
-## The sampled flag and local export in 0.1.0
+## The sampled flag and local export
 
-`TelescopiumTracer` starts a root span with trace flags `00` (`isSampled == false`). A child gets a fresh span ID and inherits its parent’s flags, including those received from a remote caller. The built-in tracer in 0.1.0 has no sampler. An app that needs to make a sampling decision when a root starts can register its own `Tracer`. [SpanContext](../Sources/Trace/Domain/SpanContext.swift) · [TraceParent](../Sources/Core/TraceParent/TraceParent.swift)
+Sampling policies receive the root operation name, trace ID, category and kind. Rules keyed by category continue to apply when the displayed operation name changes. A custom policy can also select an individual operation by its stable name. Each recorded span carries its own name and category in `SpanRecord`.
 
-The exporter controls local recording independently of those flags. Suppose the app starts a `GET /orders` root with an exporter configured. When its network client injects that context, the `traceparent` header ends in `-00`. Ending the span for the first time delivers one complete `SpanRecord`. A child of a remote parent with flags `01` carries `01` even with no local exporter. In that case the span keeps its context, skips the recording state, lock, and clocks, and ignores metadata and events. [TelescopiumTracer](../Sources/Trace/Tracer/TelescopiumTracer.swift)
+With an explicit `rootSampler`, the built-in tracer asks the policy for a decision before entering the root scope. Every child inherits its parent's trace ID, flags and vendor state, including those received from a remote caller. Only sampled spans with a local exporter allocate recording state. Each span still gets its own ID for logging and network propagation. [Root sampling example](tracing.md#configure-root-sampling-at-startup)
+
+Omitting the sampler preserves the 0.1.0 behavior. Roots start with flags `00`, children inherit the parent flags, and a configured exporter receives every completed span. This lets existing apps adopt sampling explicitly at startup. [TelescopiumTracer](../Sources/Trace/Tracer/TelescopiumTracer.swift)
 
 ## The owner that starts an operation ends it
 

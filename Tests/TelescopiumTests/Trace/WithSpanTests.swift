@@ -52,6 +52,54 @@ struct WithSpanTests {
         TelescopiumTracer(exporter: exporter)
     }
 
+    @Test("The registered decorated tracer consults a category policy once per root")
+    func samplePlayback() async {
+        struct PlaybackSampler: TraceSampler {
+            let calls = LockedValue<[RootSamplingContext]>([])
+
+            func shouldSample(_ root: RootSamplingContext) -> Bool {
+                calls.withLock { $0.append(root) }
+                return root.name == "Start playback"
+            }
+        }
+        let playback: TelemetryCategory = "playback"
+        let policy = PlaybackSampler()
+        let sampler = CategorySampler(
+            overrides: [playback: policy, "audioSession": ProbabilitySampler(0), "network": ProbabilitySampler(1)],
+            fallback: ProbabilitySampler(0),
+        )
+        let registered = TelescopiumTracer(exporter: exporter, rootSampler: sampler)
+        let previous = Trace.currentTracer
+        defer { Trace.register(tracer: previous) }
+        Trace.register(tracer: registered.signposted(by: .disabled))
+
+        let selected = await withSpan("Start playback", category: playback, ofKind: .client) { root in
+            await Task.yield()
+            withSpan("Buffer", category: "audioSession") { child in
+                #expect(child.context.traceParent.isSampled)
+            }
+            return root.context
+        }
+        let skipped = withSpan("Local playback", category: playback) { root in
+            withSpan("Fetch", category: "network", ofKind: .client) { child in
+                #expect(TraceScope.current == child.context)
+                #expect(child.context.traceParent.traceId == root.context.traceParent.traceId)
+                #expect(!child.context.traceParent.isSampled)
+            }
+            return root.context
+        }
+        #expect(selected.traceParent.isSampled)
+        #expect(!skipped.traceParent.isSampled)
+        let expectedCalls = [
+            RootSamplingContext(name: "Start playback", traceId: selected.traceParent.traceId, category: playback, kind: .client),
+            RootSamplingContext(name: "Local playback", traceId: skipped.traceParent.traceId, category: playback, kind: .internal),
+        ]
+        #expect(policy.calls.withLock { $0 } == expectedCalls)
+        #expect(exporter.records.map(\.name) == ["Buffer", "Start playback"])
+        #expect(exporter.records.map(\.category) == ["audioSession", playback])
+        #expect(exporter.records.first?.parentSpanId == selected.traceParent.spanId)
+    }
+
     @Test("Rebinding a page span parents the request and leaves the page open for later callbacks")
     func pageRequest() throws {
         let previous = Trace.currentTracer
