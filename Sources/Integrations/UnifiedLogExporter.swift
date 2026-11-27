@@ -30,8 +30,29 @@ public struct UnifiedLogExporter: LogExporter {
 
     public func export(_ record: LogRecord) {
         let log = OSLog(subsystem: record.subsystem, category: record.category.rawValue)
+        guard let entry = entry(for: record, isEnabled: log.isEnabled(type:)) else { return }
+        entry.write(to: os.Logger(log), privacy: messagePrivacy)
+    }
+
+    struct Entry {
+        let level: OSLogType
+        let message: String
+        let details: String
+        let trace: String
+
+        fileprivate func write(to logger: os.Logger, privacy: MessagePrivacy) {
+            switch privacy {
+            case .public:
+                logger.log(level: level, "\(message, privacy: .public)\n\(details, privacy: .private)\(trace, privacy: .public)")
+            case .private:
+                logger.log(level: level, "\(message, privacy: .private)\n\(details, privacy: .private)\(trace, privacy: .public)")
+            }
+        }
+    }
+
+    func entry(for record: LogRecord, isEnabled: (OSLogType) -> Bool) -> Entry? {
         let level = record.level.osLogType
-        guard log.isEnabled(type: level) else { return }
+        guard isEnabled(level) else { return nil }
 
         let trace = traceParentSuffix(for: record)
         let location = record.location
@@ -41,13 +62,7 @@ public struct UnifiedLogExporter: LogExporter {
         }
         details += "[\(location.fileID):\(location.line):\(location.column)] \(location.function)"
 
-        let logger = os.Logger(log)
-        switch messagePrivacy {
-        case .public:
-            logger.log(level: level, "\(record.message, privacy: .public)\n\(details, privacy: .private)\(trace, privacy: .public)")
-        case .private:
-            logger.log(level: level, "\(record.message, privacy: .private)\n\(details, privacy: .private)\(trace, privacy: .public)")
-        }
+        return Entry(level: level, message: record.message, details: details, trace: trace)
     }
 
     private func traceParentSuffix(for record: LogRecord) -> String {
