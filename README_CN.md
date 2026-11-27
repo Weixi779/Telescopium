@@ -8,7 +8,7 @@
 
 [English](README.md) | 简体中文
 
-Telescopium 为 Apple 平台的 Swift 应用提供结构化日志、链路追踪和指标记录。Swift package 只发布一个 library，第三方依赖为零。
+Telescopium 为 Apple 平台的 Swift 应用提供结构化日志、链路追踪和指标记录。包内提供主库 `Telescopium` 和可选库 `TelescopiumIntegrations`，两者都只依赖 Apple 平台 SDK。
 
 - 日志默认写入 Apple 统一日志系统。宿主也可以用自己的 exporter 接收结构化记录。
 - 用 `withSpan` 跟踪同步或异步操作，嵌套请求和抛错都由同一个作用域管理。
@@ -25,11 +25,13 @@ Telescopium 为 Apple 平台的 Swift 应用提供结构化日志、链路追踪
 .package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.2.0")
 ```
 
-使用本地 checkout 时，可以用 `.package(path: "../Telescopium")` 引入本地 checkout。两种方式使用同一个 target 依赖。
+使用本地 checkout 时，可以用 `.package(path: "../Telescopium")` 引入。在需要记录日志、链路或指标的 target 中添加主库。
 
 ```swift
 .product(name: "Telescopium", package: "Telescopium")
 ```
+
+需要日志关联或可配置的 Console 输出时，在 App target 另加 `.product(name: "TelescopiumIntegrations", package: "Telescopium")`。请使用包含这个 product 的 checkout 或版本。`0.1.0` 标签只包含主库。
 
 ## 快速开始
 
@@ -58,7 +60,7 @@ try withSpan("Decode chapters") { _ in
 
 这段代码产生两份输出。打开「控制台」（Console），启用 Info 级别的消息，再按 category `Playback` 筛选，可以找到对应日志。默认 exporter 将正文标记为 private，具体可见内容取决于系统日志配置。解码结束时，span exporter 会在标准输出打印 `Decode chapters` 和耗时。
 
-如果还想让每条日志带上当前 span 的 ID，可以按[日志关联示例](docs/logging_CN.md#在打日志时关联当前-span)注册宿主的 enricher。
+要让日志带上当前 span 的身份，可以注册可选的 `.traceParent` enricher。[日志关联示例](docs/logging_CN.md#在打日志时关联当前-span)
 
 ## 指标
 

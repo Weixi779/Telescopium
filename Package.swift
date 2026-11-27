@@ -17,14 +17,27 @@ let package = Package(
             name: "Telescopium",
             targets: ["Telescopium"],
         ),
+        .library(
+            name: "TelescopiumIntegrations",
+            targets: ["TelescopiumIntegrations"],
+        ),
     ],
     targets: [
         // Targets are the basic building blocks of a package, defining a module or a test suite.
         // Targets can depend on other targets in this package and products from dependencies.
         .target(name: "Telescopium"),
+        .target(
+            name: "TelescopiumIntegrations",
+            dependencies: ["Telescopium"],
+            path: "Sources/Integrations",
+        ),
         .testTarget(
             name: "TelescopiumTests",
             dependencies: ["Telescopium"],
+        ),
+        .testTarget(
+            name: "TelescopiumIntegrationsTests",
+            dependencies: ["Telescopium", "TelescopiumIntegrations"],
         ),
     ],
 )

@@ -52,27 +52,20 @@ App 可以在启动时配置最低级别，例如 `Log.register(recorder: LogRec
 
 ## 在打日志时关联当前 span
 
-在 App 里定义 enricher。它在打日志的调用方上下文中运行，此时还能从 task-local 作用域读到当前 span，把身份信息复制进新记录。
+在配置日志的 target 添加可选 product `TelescopiumIntegrations`。它提供的 `TraceParentEnricher` 会在打日志时把当前 span 的身份写入记录。
 
 ```swift
 import Telescopium
+import TelescopiumIntegrations
 
-struct CurrentSpanEnricher: LogEnricher {
-    func process(_ record: LogRecord) -> LogRecord {
-        var result = record
-        result.traceParent = record.traceParent ?? TraceScope.current?.traceParent
-        return result
-    }
-}
-
-Log.register(recorder: LogRecorder(), enrichers: [CurrentSpanEnricher()])
+Log.register(recorder: LogRecorder(), enrichers: [.traceParent])
 ```
 
 `withSpan` 里面发出的日志会保留这个 span 的 `TraceParent`，延后读取记录也能拿到同一个值。在 span 外打日志会保留记录已有的 parent，通常是 `nil`。即使使用只传播上下文的默认 tracer，这个关联也成立。结构化 exporter 可以直接从记录读取两个 ID。
 
 ## 脱敏与导出
 
-下面的 App 先移除顶层 `token` 字段，再把同一份结果送到两个出口。其中一个 exporter 只打印 category、级别和 trace ID。注册时一起传入上面定义的 enricher。
+下面的 App 先移除顶层 `token` 字段，再把同一份结果送到两个出口。其中一个 exporter 只打印 category、级别和 trace ID。
 
 ```swift
 struct RemoveToken: LogRedactor {
@@ -97,7 +90,7 @@ Log.register(
         redactors: [RemoveToken()],
         exporters: [OSLogExporter(), CorrelationExporter()]
     ),
-    enrichers: [CurrentSpanEnricher()]
+    enrichers: [.traceParent]
 )
 
 withSpan("Refresh queue") { _ in
@@ -122,4 +115,14 @@ withSpan("Refresh queue") { _ in
 | `warning`、`error` | `.error` |
 | `fault` | `.fault` |
 
-`OSLogExporter` 先检查映射后的级别是否启用，再格式化文本。写入系统的 private 文本包括消息、可选的错误类型与描述，以及调用位置。结构化 exporter 可以另行读取 metadata 和 trace ID。在 Debug 和 Release 构建中，通过过滤的记录都会保留原始级别。统一日志的可见性和保留策略由系统配置决定。
+`Logger()` 默认使用主库的 `OSLogExporter`。它先检查映射后的级别是否启用，再将正文、可选的错误详情和调用位置格式化为 private 文本。结构化 exporter 还可以读取记录的 metadata 和 trace ID。在 Debug 和 Release 构建中，通过过滤的记录都会保留原始级别。统一日志的可见性和保留策略由系统配置决定。
+
+要在 Console 中显示正文或 trace parent，在 App 启动时注册 `TelescopiumIntegrations` 的 `UnifiedLogExporter`。默认配置下正文为 private，省略 trace header。两个选项可以独立设置。`messagePrivacy: .public` 公开正文。开启 `includeTraceParent` 后，带有 trace parent 的记录还会以公开文本输出 W3C header。错误详情和源码位置始终使用 private 插值。
+
+```swift
+import Telescopium
+import TelescopiumIntegrations
+
+let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: true)
+Log.register(recorder: LogRecorder(exporters: [console]), enrichers: [.traceParent])
+```

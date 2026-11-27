@@ -6,19 +6,19 @@ An app chooses destinations at startup. A feature logs a fact or traces an opera
 
 ## The app owns its telemetry backend
 
-The Swift package exports one library. The app can use Apple's unified log and Instruments with the platform SDKs already in its build. An app that sends data to OpenTelemetry or Datadog can put the adapter in its own target or in a separate package. That owner selects the SDK version, initializes it, and configures sampling, storage, batching, and upload. Removing the two bundled adapters gave consumers control over their dependency graph while keeping the feature's logging calls stable. [Package manifest](../Package.swift)
+The optional `TelescopiumIntegrations` product depends on the public API of `Telescopium`. The app can use Apple's unified log and Instruments with the platform SDKs already in its build. An app that sends data to OpenTelemetry or Datadog can put the adapter in its own target or in a separate package. That owner selects the SDK version, initializes it, and configures sampling, storage, batching, and upload. Removing the two bundled adapters gave consumers control over their dependency graph while keeping the feature's logging calls stable. [Package manifest](../Package.swift)
 
 Registration reflects two lifetimes. A logger can live as long as a feature and follow the app recorder on every call. An explicitly injected recorder stays bound to that logger. A span acquires its tracer at start and finishes with that tracer, even if the app changes registration while the operation is suspended. [Logger](../Sources/Telescopium/Log/Logger.swift) · [Scoped tracing](../Sources/Telescopium/Trace/WithSpan.swift)
 
 ## A log captures context before it enters a queue
 
-Suppose Playback logs a retry during request A. By the time a worker exports it, request A has ended and the worker may have its own current span. Only the logging caller can reliably capture A's identity. The app therefore installs a `LogEnricher` that copies `TraceScope.current?.traceParent` into the new record before it reaches the selected recorder. Log needs just the shared `TraceParent` value. The app supplies the connection to Trace. [Correlation example](logging.md#correlate-logs-with-the-current-span)
+Suppose Playback logs a retry during request A. By the time a worker exports it, request A has ended and the worker may have its own current span. The app can register `.traceParent` from `TelescopiumIntegrations` to capture A's identity at the log call. The enricher fills a missing `LogRecord.traceParent` from `TraceScope.current` before the selected recorder receives the record. Log depends only on the shared `TraceParent` value. [Correlation example](logging.md#correlate-logs-with-the-current-span)
 
 Redaction has a different owner. A recorder with two exporters can remove a token once and send the same resulting value to both. `LogEnricher` and `LogRedactor` share the method `process(_:) -> LogRecord`. Each stage passes its returned value forward, and the built-in recorder controls its own redaction policy. This leaves a custom recorder free to implement its own policy. [Record processor](../Sources/Telescopium/Log/Protocols/Processor/LogRecordProcessor.swift) · [LogRecorder](../Sources/Telescopium/Log/LogRecorder.swift)
 
 ```mermaid
 flowchart LR
-    S["TraceScope.current"] -.-> E["App LogEnricher"]
+    S["TraceScope.current"] -.-> E["TraceParentEnricher"]
     L["Logger: check level"] --> E --> R{"Selected recorder"}
     R --> D["LogRecorder redactors"]
     R --> H["Host recorder"]
