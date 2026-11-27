@@ -8,13 +8,13 @@ An app chooses destinations at startup. A feature logs a fact or traces an opera
 
 The Swift package exports one library. The app can use Apple's unified log and Instruments with the platform SDKs already in its build. An app that sends data to OpenTelemetry or Datadog can put the adapter in its own target or in a separate package. That owner selects the SDK version, initializes it, and configures sampling, storage, batching, and upload. Removing the two bundled adapters gave consumers control over their dependency graph while keeping the feature's logging calls stable. [Package manifest](../Package.swift)
 
-Registration reflects two lifetimes. A logger can live as long as a feature and follow the app recorder on every call. An explicitly injected recorder stays bound to that logger. A span acquires its tracer at start and finishes with that tracer, even if the app changes registration while the operation is suspended. [Logger](../Sources/Log/Logger.swift) · [Scoped tracing](../Sources/Trace/WithSpan.swift)
+Registration reflects two lifetimes. A logger can live as long as a feature and follow the app recorder on every call. An explicitly injected recorder stays bound to that logger. A span acquires its tracer at start and finishes with that tracer, even if the app changes registration while the operation is suspended. [Logger](../Sources/Telescopium/Log/Logger.swift) · [Scoped tracing](../Sources/Telescopium/Trace/WithSpan.swift)
 
 ## A log captures context before it enters a queue
 
 Suppose Playback logs a retry during request A. By the time a worker exports it, request A has ended and the worker may have its own current span. Only the logging caller can reliably capture A's identity. The app therefore installs a `LogEnricher` that copies `TraceScope.current?.traceParent` into the new record before it reaches the selected recorder. Log needs just the shared `TraceParent` value. The app supplies the connection to Trace. [Correlation example](logging.md#correlate-logs-with-the-current-span)
 
-Redaction has a different owner. A recorder with two exporters can remove a token once and send the same resulting value to both. `LogEnricher` and `LogRedactor` share the method `process(_:) -> LogRecord`. Each stage passes its returned value forward, and the built-in recorder controls its own redaction policy. This leaves a custom recorder free to implement its own policy. [Record processor](../Sources/Log/Protocols/Processor/LogRecordProcessor.swift) · [LogRecorder](../Sources/Log/LogRecorder.swift)
+Redaction has a different owner. A recorder with two exporters can remove a token once and send the same resulting value to both. `LogEnricher` and `LogRedactor` share the method `process(_:) -> LogRecord`. Each stage passes its returned value forward, and the built-in recorder controls its own redaction policy. This leaves a custom recorder free to implement its own policy. [Record processor](../Sources/Telescopium/Log/Protocols/Processor/LogRecordProcessor.swift) · [LogRecorder](../Sources/Telescopium/Log/LogRecorder.swift)
 
 ```mermaid
 flowchart LR
@@ -28,9 +28,9 @@ flowchart LR
 
 ## Who creates the live span?
 
-A destination that needs the final duration, metadata, or error can implement `SpanExporter`. To choose which roots to sample, supply a `TraceSampler` to the built-in tracer. An SDK that assigns its own span IDs needs to participate at span creation. By the time an exporter receives a record, a child may already have sent the original ID across the network. `Tracer` gives the adapter that earlier entry point and associates it with its concrete `Span` type. [Sampler protocol](../Sources/Trace/Sampling/TraceSampler.swift) · [Tracer protocol](../Sources/Trace/Protocols/Tracer.swift) · [Exporter protocol](../Sources/Trace/Protocols/SpanExporter.swift)
+A destination that needs the final duration, metadata, or error can implement `SpanExporter`. To choose which roots to sample, supply a `TraceSampler` to the built-in tracer. An SDK that assigns its own span IDs needs to participate at span creation. By the time an exporter receives a record, a child may already have sent the original ID across the network. `Tracer` gives the adapter that earlier entry point and associates it with its concrete `Span` type. [Sampler protocol](../Sources/Telescopium/Trace/Sampling/TraceSampler.swift) · [Tracer protocol](../Sources/Telescopium/Trace/Protocols/Tracer.swift) · [Exporter protocol](../Sources/Telescopium/Trace/Protocols/SpanExporter.swift)
 
-The built-in tracer creates a shared `TelescopiumSpan` object so multiple holders can contribute to one operation. With an exporter, the first end takes its recording under a lock. The winner creates an immutable `SpanRecord`, converts the error to `ErrorInfo`, and calls the exporter after unlocking. A concurrent end cannot deliver a second record, and user code in an error description or exporter can run without holding the span lock. Wall-clock dates locate the operation on a timeline. A continuous clock measures elapsed time across wall-clock adjustments. [Active span](../Sources/Trace/Tracer/TelescopiumSpan.swift) · [Concurrency and clock tests](../Tests/TelescopiumTests/Trace/TelescopiumTracerTests.swift)
+The built-in tracer creates a shared `TelescopiumSpan` object so multiple holders can contribute to one operation. With an exporter, the first end takes its recording under a lock. The winner creates an immutable `SpanRecord`, converts the error to `ErrorInfo`, and calls the exporter after unlocking. A concurrent end cannot deliver a second record, and user code in an error description or exporter can run without holding the span lock. Wall-clock dates locate the operation on a timeline. A continuous clock measures elapsed time across wall-clock adjustments. [Active span](../Sources/Telescopium/Trace/Tracer/TelescopiumSpan.swift) · [Concurrency and clock tests](../Tests/TelescopiumTests/Trace/TelescopiumTracerTests.swift)
 
 ## The sampled flag and local export
 
@@ -38,17 +38,17 @@ Sampling policies receive the root operation name, trace ID, category and kind. 
 
 With an explicit `rootSampler`, the built-in tracer asks the policy for a decision before entering the root scope. Every child inherits its parent's trace ID, flags and vendor state, including those received from a remote caller. Only sampled spans with a local exporter allocate recording state. Each span still gets its own ID for logging and network propagation. [Root sampling example](tracing.md#configure-root-sampling-at-startup)
 
-Omitting the sampler preserves the 0.1.0 behavior. Roots start with flags `00`, children inherit the parent flags, and a configured exporter receives every completed span. This lets existing apps adopt sampling explicitly at startup. [TelescopiumTracer](../Sources/Trace/Tracer/TelescopiumTracer.swift)
+Omitting the sampler preserves the 0.1.0 behavior. Roots start with flags `00`, children inherit the parent flags, and a configured exporter receives every completed span. This lets existing apps adopt sampling explicitly at startup. [TelescopiumTracer](../Sources/Telescopium/Trace/Tracer/TelescopiumTracer.swift)
 
 ## The owner that starts an operation ends it
 
-Most operations have a lexical end. `withSpan` binds the new context while the closure runs, restores the previous one, and ends the span through the tracer that started it. A thrown error takes the same path and reaches the caller. Code inside the closure can update the span while the wrapper owns its end. [withSpan](../Sources/Trace/WithSpan.swift)
+Most operations have a lexical end. `withSpan` binds the new context while the closure runs, restores the previous one, and ends the span through the tracer that started it. A thrown error takes the same path and reaches the caller. Code inside the closure can update the span while the wrapper owns its end. [withSpan](../Sources/Telescopium/Trace/WithSpan.swift)
 
 A screen has separate open and close callbacks. Keeping an active span current for the entire wall-clock lifetime of that screen could attribute unrelated work to it. The screen owner can instead capture the matching start/end pair and call `withCurrent` around each action that belongs to the screen. The closing closure preserves the concrete tracer/span pairing required by Swift's associated type. [Screen example](tracing.md#keep-a-span-across-callbacks)
 
 ## Instruments observes the same lifetime
 
-Signposts need a begin and an end while the interval is live. A completed record reaches an exporter too late to mark the start in Instruments. The `signposted(by:)` decorator observes both lifecycle calls, forwards updates to the underlying span, and uses the signposter the app supplies. The app controls the category and which builds or sessions enable profiling in one place. [SignpostTracer](../Sources/Trace/Tracer/SignpostTracer.swift)
+Signposts need a begin and an end while the interval is live. A completed record reaches an exporter too late to mark the start in Instruments. The `signposted(by:)` decorator observes both lifecycle calls, forwards updates to the underlying span, and uses the signposter the app supplies. The app controls the category and which builds or sessions enable profiling in one place. [SignpostTracer](../Sources/Telescopium/Trace/Tracer/SignpostTracer.swift)
 
 ## When to revisit delivery
 
