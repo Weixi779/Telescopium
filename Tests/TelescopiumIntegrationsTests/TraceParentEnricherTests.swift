@@ -11,6 +11,14 @@ import Telescopium
 import TelescopiumIntegrations
 import Testing
 
+#if os(macOS)
+private struct InspectLog: LogExporter {
+    let inspect: @Sendable (LogRecord) -> Void
+
+    func export(_ record: LogRecord) { inspect(record) }
+}
+#endif
+
 struct TraceParentEnricherTests {
     private let enricher: any LogEnricher = .traceParent
     private let record = LogRecord(
@@ -27,22 +35,45 @@ struct TraceParentEnricherTests {
         #expect(enricher.process(record) == record)
     }
 
-    @Test func capturesTheActiveUnsampledChild() {
-        let tracer = TelescopiumTracer(rootSampler: ProbabilitySampler(0))
-        tracer.withSpan("Play") { _ in
-            tracer.withSpan("Prepare") { child in
+    @Test(arguments: [UInt8(0), 0x81])
+    func capturesTheActiveChildWithAllFlags(_ flags: UInt8) {
+        let parent = TraceParent(traceId: .random(), spanId: .random(), flags: flags)
+        TraceScope.$current.withValue(SpanContext(traceParent: parent)) {
+            TelescopiumTracer().withSpan("Prepare") { child in
                 var expected = record
                 expected.traceParent = child.context.traceParent
+                #expect(expected.traceParent?.flags == flags)
                 #expect(enricher.process(record) == expected)
             }
         }
     }
 
-    @Test func preservesAnExistingParentInAnotherScope() {
+    @Test(arguments: [nil, SpanContext.root()])
+    func preservesTheRecordedParentOnReplay(in scope: SpanContext?) {
         var queued = record
         queued.traceParent = .random()
-        TraceScope.$current.withValue(.root()) {
+        TraceScope.$current.withValue(scope) {
             #expect(enricher.process(queued) == queued)
         }
     }
+
+    #if os(macOS)
+    @Test func registeredEnricherDeliversAnInfoRecordOnce() async {
+        await #expect(processExitsWith: .success) {
+            let logger = Logger(category: "Playback")
+            let parent = TraceParent(traceId: .random(), spanId: .random(), flags: 0x81)
+            await confirmation("Info record delivered") { received in
+                let capture = InspectLog { record in
+                    #expect(record.message == "Playing")
+                    #expect(record.level == .info)
+                    #expect(record.error == nil)
+                    #expect(record.traceParent == parent)
+                    received()
+                }
+                Log.register(recorder: LogRecorder(exporters: [capture]), enrichers: [.traceParent])
+                TraceScope.$current.withValue(SpanContext(traceParent: parent)) { logger.info("Playing") }
+            }
+        }
+    }
+    #endif
 }
