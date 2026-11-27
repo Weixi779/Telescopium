@@ -8,7 +8,7 @@
 
 English | [简体中文](README_CN.md)
 
-Structured logging, scoped tracing, and metrics for Swift apps on Apple platforms. The package ships one library with zero third-party dependencies.
+Structured logging, scoped tracing, and metrics for Swift apps on Apple platforms. The package provides `Telescopium` and the optional `TelescopiumIntegrations` library. Both use only Apple platform SDKs.
 
 - Log to Apple's unified log by default, or forward structured records to an app-owned exporter.
 - Trace synchronous and asynchronous work with `withSpan`, including nested requests and operations that throw.
@@ -25,11 +25,13 @@ Add the repository in Xcode under **Package Dependencies**. In a SwiftPM manifes
 .package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.2.0")
 ```
 
-For a local checkout, use `.package(path: "../Telescopium")`. Both forms use the same target dependency.
+For a local checkout, use `.package(path: "../Telescopium")`. Add the main product to targets that emit telemetry.
 
 ```swift
 .product(name: "Telescopium", package: "Telescopium")
 ```
+
+For trace-enriched logs and configurable Console output, also add `.product(name: "TelescopiumIntegrations", package: "Telescopium")` to the app target. Use a checkout or version that contains this product. The 0.1.0 tag contains only the main library.
 
 ## Quick start
 
@@ -58,7 +60,7 @@ try withSpan("Decode chapters") { _ in
 
 The log goes to Apple's unified log. In Console, enable Info messages and filter by category `Playback`. The default exporter marks the text as private, so visibility depends on the system logging configuration. When the operation ends, the span exporter prints `Decode chapters` and its elapsed duration to standard output.
 
-To attach the active span ID to each log record, register the app enricher from the [log correlation example](docs/logging.md#correlate-logs-with-the-current-span).
+To attach the active span identity to log records, register the optional `.traceParent` enricher. [Log correlation example](docs/logging.md#correlate-logs-with-the-current-span)
 
 ## Metrics
 

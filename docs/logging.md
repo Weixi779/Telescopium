@@ -52,27 +52,20 @@ The built-in minimum is `.debug`. A recorder with an empty exporter list decline
 
 ## Correlate logs with the current span
 
-Define an enricher in the app. It copies the active identity into the record while the logging call still has access to the task-local span context.
+Add the optional `TelescopiumIntegrations` product to the target that configures logging. Its `TraceParentEnricher` captures the current span identity at the log call.
 
 ```swift
 import Telescopium
+import TelescopiumIntegrations
 
-struct CurrentSpanEnricher: LogEnricher {
-    func process(_ record: LogRecord) -> LogRecord {
-        var result = record
-        result.traceParent = record.traceParent ?? TraceScope.current?.traceParent
-        return result
-    }
-}
-
-Log.register(recorder: LogRecorder(), enrichers: [CurrentSpanEnricher()])
+Log.register(recorder: LogRecorder(), enrichers: [.traceParent])
 ```
 
 A log inside `withSpan` now carries that span's `TraceParent` even if the exporter reads the record later. A log outside a span keeps its existing parent, which is normally `nil`. This also works with the default context-only tracer. A structured exporter can read the IDs from the record.
 
 ## Redact and export
 
-This app removes the top-level `token` field once, then sends the resulting record to two destinations. The console exporter prints only the category, severity, and trace ID. This configuration uses the enricher defined above.
+This app removes the top-level `token` field once, then sends the resulting record to two destinations. The console exporter prints only the category, severity, and trace ID.
 
 ```swift
 struct RemoveToken: LogRedactor {
@@ -97,7 +90,7 @@ Log.register(
         redactors: [RemoveToken()],
         exporters: [OSLogExporter(), CorrelationExporter()]
     ),
-    enrichers: [CurrentSpanEnricher()]
+    enrichers: [.traceParent]
 )
 
 withSpan("Refresh queue") { _ in
@@ -122,4 +115,14 @@ Implement `LogExporter` to add a destination. Implement `LogRecording` if the ap
 | `warning`, `error` | `.error` |
 | `fault` | `.fault` |
 
-`OSLogExporter` checks whether the mapped level is enabled before formatting. Its private text contains the message, optional error type and description, and source location. Metadata and trace IDs remain available to structured exporters. Accepted records retain their original level in both Debug and Release. System configuration controls unified log visibility and retention.
+`Logger()` uses the main library's `OSLogExporter` by default. It checks whether the mapped level is enabled before formatting the message, optional error details, and source location as private text. Structured exporters can also read the record's metadata and trace ID. Accepted records retain their original level in both Debug and Release. System configuration controls unified log visibility and retention.
+
+To display the message or its trace parent in Console, register `UnifiedLogExporter` from `TelescopiumIntegrations` at app startup. By default the message is private and the trace header is omitted. You can enable either option independently. `messagePrivacy: .public` makes the message public. `includeTraceParent: true` appends the record's W3C header as public text when present. Error details and source locations always use private interpolation.
+
+```swift
+import Telescopium
+import TelescopiumIntegrations
+
+let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: true)
+Log.register(recorder: LogRecorder(exporters: [console]), enrichers: [.traceParent])
+```

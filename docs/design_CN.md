@@ -6,19 +6,19 @@ App 在启动时选择出口，业务模块记录一条事实或跟踪一次操�
 
 ## 遥测后端由 App 持有
 
-Swift package 发布一个 library。只需要 Apple 统一日志和 Instruments 的 App 可以直接使用平台 SDK。要接 OpenTelemetry 或 Datadog，可以把适配器放在自己的 target 或独立包里。SDK 的版本、初始化、采样、存储、组批和上传都由接入方决定。移除内置的两个适配器后，宿主掌握自己的依赖图，业务侧仍然使用原有的日志入口。[Package 定义](../Package.swift)
+可选的 `TelescopiumIntegrations` product 依赖 `Telescopium` 的公开 API。只需要 Apple 统一日志和 Instruments 的 App 可以直接使用平台 SDK。要接 OpenTelemetry 或 Datadog，可以把适配器放在自己的 target 或独立包里。SDK 的版本、初始化、采样、存储、组批和上传都由接入方决定。移除内置的两个适配器后，宿主掌握自己的依赖图，业务侧仍然使用原有的日志入口。[Package 定义](../Package.swift)
 
 注册要照顾两种生命周期。Logger 可以和业务模块一样长寿，每次打日志时读取当下的 App recorder。显式注入 recorder 后，该 logger 始终使用它。Span 则在开始时选定 tracer，即使操作挂起期间 App 重新注册，也会回到启动它的 tracer 结束。[Logger](../Sources/Telescopium/Log/Logger.swift) · [作用域实现](../Sources/Telescopium/Trace/WithSpan.swift)
 
 ## 日志在进入队列之前关联上下文
 
-假设 Playback 在请求 A 中记了一条重试日志。等队列中的任务导出它时，A 已经结束，消费线程甚至可能正在处理另一个 span。能够可靠读到 A 身份的位置，是当初调用 logger 的地方。因此 App 注册一个 `LogEnricher`，在新记录交给所选 recorder 前，把 `TraceScope.current?.traceParent` 复制进去。Log 只依赖共享的 `TraceParent` 值。把它和 Trace 接起来的是宿主。[关联示例](logging_CN.md#在打日志时关联当前-span)
+假设 Playback 在请求 A 中记了一条重试日志。等队列中的任务导出它时，A 已经结束，消费线程甚至可能正在处理另一个 span。App 可以注册 `TelescopiumIntegrations` 提供的 `.traceParent`，在打日志时捕获 A 的身份。记录缺少 `LogRecord.traceParent` 时，enricher 从 `TraceScope.current` 补入，再交给所选 recorder。Log 只依赖共享的 `TraceParent` 值。[关联示例](logging_CN.md#在打日志时关联当前-span)
 
 脱敏由 recorder 负责。假设它接了两个出口，移除一次 token，就能把同一份结果发给两边。`LogEnricher` 和 `LogRedactor` 共享处理方法 `process(_:) -> LogRecord`，每一步都把返回值传给下一步。内置 recorder 在分发前执行自己的脱敏策略，自定义 recorder 也可以选择适合自己的策略。[公共处理协议](../Sources/Telescopium/Log/Protocols/Processor/LogRecordProcessor.swift) · [LogRecorder](../Sources/Telescopium/Log/LogRecorder.swift)
 
 ```mermaid
 flowchart LR
-    S["TraceScope.current"] -.-> E["宿主 LogEnricher"]
+    S["TraceScope.current"] -.-> E["TraceParentEnricher"]
     L["Logger 检查级别"] --> E --> R{"所选 recorder"}
     R --> D["LogRecorder 脱敏"]
     R --> H["自定义 recorder"]

@@ -49,7 +49,7 @@ jobs:
           build_for_device() {
             local sdk_path
             sdk_path=$(xcrun --sdk "$1" --show-sdk-path)
-            swift build -c release --target Telescopium \
+            swift build -c release --target TelescopiumIntegrations \
               --sdk "$sdk_path" --triple "$2" --scratch-path "$RUNNER_TEMP/build/$2"
           }
 
