@@ -8,7 +8,7 @@
 
 import Foundation
 
-/// A classification for metric instruments. The raw value preserves its spelling on the wire.
+/// A classification shared by logs, traces, and metrics. The raw value preserves its spelling on the wire.
 public struct TelemetryCategory: RawRepresentable, Hashable, Sendable, Codable, CodingKeyRepresentable, ExpressibleByStringLiteral, CustomStringConvertible {
     public static let `default`: Self = "Default"
 
@@ -24,7 +24,7 @@ public struct TelemetryCategory: RawRepresentable, Hashable, Sendable, Codable, 
 
     public var description: String { rawValue }
 
-    /// The category used when creating metric records.
+    /// The key used when creating records, starting spans, or configuring root sampling.
     var normalized: Self {
         let scalars = rawValue.unicodeScalars
         guard let first = scalars.first, let last = scalars.last else { return .default }

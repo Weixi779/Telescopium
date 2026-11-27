@@ -6,6 +6,10 @@
 
 ## 分类、元数据与错误
 
+`Logger(category:)` 同时接受 `String` 和日志、追踪共用的 `TelemetryCategory`。业务可以把 `static let playback: TelemetryCategory = "playback"` 放在已有的业务类型上，也可以放在 `TelemetryCategory` 的 extension 里。`Logger` 会去除首尾空白，分类为空时使用默认值。
+
+`Logger.defaultCategory` 和 `LogRecord.category` 都是 `TelemetryCategory`，可直接用 `record.category == Logger.defaultCategory` 比较。从 0.1.0 迁移时，将这两个值交给字符串 API 的地方改取 `.rawValue`。原有的 `Logger(category:)` 调用仍然有效，持久化记录的分类仍编码为单个字符串，旧记录可直接解码。
+
 ```swift
 import Telescopium
 

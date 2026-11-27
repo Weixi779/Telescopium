@@ -12,6 +12,7 @@ import Foundation
 public final class TelescopiumSpan: Span {
     private struct Recording: Sendable {
         let name: String
+        let category: TelemetryCategory?
         let kind: SpanKind
         let parentSpanId: SpanId?
         let startTime: Date
@@ -31,6 +32,7 @@ public final class TelescopiumSpan: Span {
 
     init(
         name: String,
+        category: TelemetryCategory?,
         kind: SpanKind,
         context: SpanContext,
         parentSpanId: SpanId?,
@@ -40,6 +42,7 @@ public final class TelescopiumSpan: Span {
         self.context = context
         let contents = Recording(
             name: name,
+            category: category,
             kind: kind,
             parentSpanId: parentSpanId,
             startTime: startTime,
@@ -64,6 +67,7 @@ public final class TelescopiumSpan: Span {
         guard let (contents, endTime, duration) = finishRecording() else { return nil }
         return SpanRecord(
             name: contents.name,
+            category: contents.category,
             kind: contents.kind,
             context: context,
             parentSpanId: contents.parentSpanId,

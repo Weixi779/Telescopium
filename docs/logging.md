@@ -6,6 +6,10 @@ A feature owns its `Logger`. The app chooses how its records are processed and w
 
 ## Category, metadata and errors
 
+`Logger(category:)` accepts both a `String` and a `TelemetryCategory` shared with tracing. A module can declare `static let playback: TelemetryCategory = "playback"` on its own type or in an extension of `TelemetryCategory`. The logger trims surrounding whitespace and uses its default for a blank category.
+
+`Logger.defaultCategory` and `LogRecord.category` both have type `TelemetryCategory`. Compare them directly with `record.category == Logger.defaultCategory`. When migrating from 0.1.0, use `.rawValue` wherever either value is passed to a string API. Existing `Logger(category:)` calls still work. The category encodes as a single string and earlier records decode directly.
+
 ```swift
 import Telescopium
 

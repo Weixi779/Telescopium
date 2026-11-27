@@ -13,7 +13,7 @@ public struct OSLogExporter: LogExporter {
     public init() {}
 
     public func export(_ record: LogRecord) {
-        let log = OSLog(subsystem: record.subsystem, category: record.category)
+        let log = OSLog(subsystem: record.subsystem, category: record.category.rawValue)
         let level = record.level.osLogType
         guard log.isEnabled(type: level) else { return }
 

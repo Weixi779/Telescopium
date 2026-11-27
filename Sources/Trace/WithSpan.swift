@@ -14,30 +14,33 @@ public enum TraceScope {
 /// Runs a synchronous operation with a new current span and ends it when the operation exits.
 public func withSpan<Result>(
     _ name: String,
+    category: TelemetryCategory? = .default,
     ofKind kind: SpanKind = .internal,
     _ operation: (any Span) throws -> Result,
 ) rethrows -> Result {
-    try Trace.currentTracer.withSpan(name, ofKind: kind, operation)
+    try Trace.currentTracer.withSpan(name, category: category, ofKind: kind, operation)
 }
 
 /// Keeps the new span current across suspension and preserves the caller's actor isolation.
 public func withSpan<Result>(
     _ name: String,
+    category: TelemetryCategory? = .default,
     ofKind kind: SpanKind = .internal,
     isolation: isolated (any Actor)? = #isolation,
     _ operation: (any Span) async throws -> Result,
 ) async rethrows -> Result {
-    try await Trace.currentTracer.withSpan(name, ofKind: kind, isolation: isolation, operation)
+    try await Trace.currentTracer.withSpan(name, category: category, ofKind: kind, isolation: isolation, operation)
 }
 
 public extension Tracer {
     /// Runs the operation with a new span from this tracer and ends it when the operation exits.
     func withSpan<Result>(
         _ name: String,
+        category: TelemetryCategory? = .default,
         ofKind kind: SpanKind = .internal,
         _ operation: (any Telescopium.Span) throws -> Result,
     ) rethrows -> Result {
-        let span = startSpan(name, ofKind: kind, parent: TraceScope.current)
+        let span = startSpan(name, category: category, ofKind: kind, parent: TraceScope.current)
         do {
             let result = try span.withCurrent {
                 try operation(span)
@@ -53,11 +56,12 @@ public extension Tracer {
     /// Keeps this tracer's span current across suspension and preserves the caller's actor isolation.
     func withSpan<Result>(
         _ name: String,
+        category: TelemetryCategory? = .default,
         ofKind kind: SpanKind = .internal,
         isolation: isolated (any Actor)? = #isolation,
         _ operation: (any Telescopium.Span) async throws -> Result,
     ) async rethrows -> Result {
-        let span = startSpan(name, ofKind: kind, parent: TraceScope.current)
+        let span = startSpan(name, category: category, ofKind: kind, parent: TraceScope.current)
         do {
             let result = try await span.withCurrent(isolation: isolation) {
                 try await operation(span)

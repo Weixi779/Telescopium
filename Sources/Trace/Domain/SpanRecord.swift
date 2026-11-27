@@ -11,6 +11,8 @@ import Foundation
 /// A snapshot of a completed span for export.
 public struct SpanRecord: Sendable, Equatable, Codable {
     public let name: String
+    /// This span's local category. Records decoded from older payloads have nil here.
+    public let category: TelemetryCategory?
     public let kind: SpanKind
     public let context: SpanContext
     public let parentSpanId: SpanId?
@@ -26,6 +28,7 @@ public struct SpanRecord: Sendable, Equatable, Codable {
     /// Creates a completed record with an independently measured duration and wall-clock timestamps.
     public init(
         name: String,
+        category: TelemetryCategory? = .default,
         kind: SpanKind,
         context: SpanContext,
         parentSpanId: SpanId? = nil,
@@ -37,6 +40,7 @@ public struct SpanRecord: Sendable, Equatable, Codable {
         error: ErrorInfo? = nil,
     ) {
         self.name = name
+        self.category = category
         self.kind = kind
         self.context = context
         self.parentSpanId = parentSpanId

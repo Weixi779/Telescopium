@@ -17,10 +17,15 @@ public struct TelescopiumTracer: Tracer {
     }
 
     public func startSpan(_ name: String, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
+        startSpan(name, category: .default, ofKind: kind, parent: parent)
+    }
+
+    public func startSpan(_ name: String, category: TelemetryCategory?, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
         let context = parent?.child() ?? .root()
         guard exporter != nil else { return TelescopiumSpan(context: context) }
         return TelescopiumSpan(
             name: name,
+            category: category,
             kind: kind,
             context: context,
             parentSpanId: parent?.traceParent.spanId,
