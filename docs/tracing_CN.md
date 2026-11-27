@@ -48,6 +48,46 @@ Trace.register(tracer: tracer)
 
 自定义 tracer 需要读取调用方传入的分类时，实现 `startSpan(_:category:ofKind:parent:)`。它的默认实现转发到 `startSpan(_:ofKind:parent:)`，已有 tracer 也可以处理带分类的调用。
 
+## 在 App 启动时配置根采样
+
+播放模块可以公开一个分类常量，供 App 配采样表，也供模块自己写 span 和日志。下面的策略跳过播放心跳，采集其余以客户端请求开始的播放 trace，其他播放根按 10% 采集。采样表未配置的分类走 1% 的默认策略。
+
+```swift
+public extension TelemetryCategory {
+    static let playback: TelemetryCategory = "playback"
+}
+
+struct PlaybackSampler: TraceSampler {
+    private let rate = ProbabilitySampler(0.10)
+
+    func shouldSample(_ root: RootSamplingContext) -> Bool {
+        guard root.name != "Playback heartbeat" else { return false }
+        return root.kind == .client || rate.shouldSample(root)
+    }
+}
+
+func configureTracing(exporter: any SpanExporter) {
+    let sampler = CategorySampler(
+        overrides: [.playback: PlaybackSampler()],
+        fallback: ProbabilitySampler(0.01)
+    )
+    Trace.register(tracer: TelescopiumTracer(exporter: exporter, rootSampler: sampler))
+}
+
+func play(prepareAudio: () async throws -> Void) async throws {
+    try await withSpan("Start playback", category: .playback) { _ in
+        Logger(category: .playback).info("Preparing audio")
+        try await prepareAudio()
+    }
+}
+```
+
+每个根只调用一次 `shouldSample`。内置比例策略按 trace ID 判定，同一 ID 和比例得到相同结果。子 span 继承本地或远端父级的全部 flags 和 `tracestate`，即使子操作用了另一个分类。跳过采集的 span 仍有可供日志和网络传播的上下文。只设置 `rootSampler` 也能把决定传播到下游。`signposted(by:)` 继续按 signposter 的启用状态生成区间。
+
+`withSpan("Play")` 和 `Logger()` 共用 `TelemetryCategory.default`（`"Default"`）。采样表里的 `.default` 规则会命中省略分类的根，显式传 `category: nil` 则走 `CategorySampler` 的 fallback。Exporter 可以从 `SpanRecord.category` 读取每个 span 自己的分类，即使子操作和父级属于不同模块。缺少该字段的旧记录解码为 `nil`。
+
+`[TelemetryCategory: Double]` 采样率表编码为 JSON 对象，例如 `{"Default":0.01,"playback":0.1}`。App 解码后可以用 `rates.mapValues(ProbabilitySampler.init)` 生成各分类的策略。
+
 从 0.1.0 迁移时，如果保存了旧版同步 `withSpan` 的函数引用，可以用 `{ name, kind, work in try withSpan(name, ofKind: kind, work) }` 适配原签名。普通调用保持原有写法。
 
 ## 跨回调持有 span
@@ -117,7 +157,7 @@ func handleRequest(
 }
 ```
 
-Telescopium 接受版本 `00` 的 55 字节小写格式，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`。trace ID 占 32 个十六进制字符，span ID 占 16 个，前导零会保留。任意一个 ID 全零、版本不支持或首尾有空白都会导致解析失败。最后一个字节完整保留 flags。内置 tracer 创建根时将 sampled 位清零，子 span 继承父级 flags。本地是否记录内容由 exporter 配置决定。[W3C Trace Context](https://www.w3.org/TR/trace-context/)
+Telescopium 接受版本 `00` 的 55 字节小写格式，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`。trace ID 占 32 个十六进制字符，span ID 占 16 个，前导零会保留。任意一个 ID 全零、版本不支持或首尾有空白都会导致解析失败。最后一个字节完整保留 flags。显式配置 sampler 后，根 span 在闭包开始前就带上采样决定。沿用仅传 exporter 的初始化方式时，根的 flags 仍是 `00`，每个 span 都会导出。[W3C Trace Context](https://www.w3.org/TR/trace-context/)
 
 创建新身份可用 `TraceParent.random()`。测试需要可复现的数据时，可以给 `random(using:)` 传入 `SeededRandomNumberGenerator`，它使用 SplitMix64，同一种子会重现同一序列。`TraceParent`、`TraceId`、`SpanId` 和 `TraceState` 均编码为单个字符串。更新供应商状态时，`settingValue(_:forKey:)` 返回新值，并将更新的条目放到最前面，输入无效时返回 `nil`。在已有 32 个条目时新增 key 会淘汰最后一项。
 

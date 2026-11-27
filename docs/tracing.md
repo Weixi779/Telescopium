@@ -48,6 +48,46 @@ If a backend must create its own live span, implement `Tracer` and register that
 
 To consume the caller's category, implement `startSpan(_:category:ofKind:parent:)` on the tracer. Its default implementation forwards to `startSpan(_:ofKind:parent:)`, so existing tracers can handle categorized calls.
 
+## Configure root sampling at startup
+
+The playback module can expose a category for the app's sampling table and use the same value for spans and logs. This policy skips playback heartbeats, selects every other playback trace that starts with a client request, and selects 10% of other playback roots. Categories without an override use the 1% fallback.
+
+```swift
+public extension TelemetryCategory {
+    static let playback: TelemetryCategory = "playback"
+}
+
+struct PlaybackSampler: TraceSampler {
+    private let rate = ProbabilitySampler(0.10)
+
+    func shouldSample(_ root: RootSamplingContext) -> Bool {
+        guard root.name != "Playback heartbeat" else { return false }
+        return root.kind == .client || rate.shouldSample(root)
+    }
+}
+
+func configureTracing(exporter: any SpanExporter) {
+    let sampler = CategorySampler(
+        overrides: [.playback: PlaybackSampler()],
+        fallback: ProbabilitySampler(0.01)
+    )
+    Trace.register(tracer: TelescopiumTracer(exporter: exporter, rootSampler: sampler))
+}
+
+func play(prepareAudio: () async throws -> Void) async throws {
+    try await withSpan("Start playback", category: .playback) { _ in
+        Logger(category: .playback).info("Preparing audio")
+        try await prepareAudio()
+    }
+}
+```
+
+The tracer calls `shouldSample` once per root. A probability policy gives the same decision for the same trace ID and fraction. Children inherit all flags and `tracestate` from their local or remote parent, even if the child uses another category. Skipped spans still carry a context for logging and network propagation. Configuring only `rootSampler` also propagates the decision downstream. The `signposted(by:)` decorator continues to emit intervals whenever its signposter is enabled.
+
+`withSpan("Play")` and `Logger()` share `TelemetryCategory.default` (`"Default"`). An override keyed by `.default` applies to roots that omit the category. Explicit `category: nil` uses the fallback in `CategorySampler`. Exporters can read each span's own category from `SpanRecord.category`, including on children of a different category. Older records that omit the field decode with a `nil` category.
+
+A rate table of type `[TelemetryCategory: Double]` encodes as a JSON object, such as `{"Default":0.01,"playback":0.1}`. The app can decode that table and use `rates.mapValues(ProbabilitySampler.init)` for its overrides.
+
 When migrating a stored 0.1.0 function reference, adapt the previous signature with `{ name, kind, work in try withSpan(name, ofKind: kind, work) }`. Direct calls keep the same syntax.
 
 ## Keep a span across callbacks
@@ -117,7 +157,7 @@ func handleRequest(
 }
 ```
 
-Telescopium parses the 55-byte lowercase version `00` form, for example `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`. The trace ID has 32 hex digits and the span ID has 16. Leading zeros are preserved. An all-zero ID, unsupported version, or surrounding whitespace makes parsing fail. The final byte preserves all flags. The built-in tracer starts roots with the sampled bit clear and propagates the parent's flags to children. Its exporter configuration controls local recording. [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+Telescopium parses the 55-byte lowercase version `00` form, for example `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`. The trace ID has 32 hex digits and the span ID has 16. Leading zeros are preserved. An all-zero ID, unsupported version, or surrounding whitespace makes parsing fail. The final byte preserves all flags. An explicitly configured sampler sets the root's sampled bit before the scope begins. Passing only an exporter keeps the root flags at `00` and exports every span. [W3C Trace Context](https://www.w3.org/TR/trace-context/)
 
 Use `TraceParent.random()` for a new identity, or pass a `SeededRandomNumberGenerator` to `random(using:)` for reproducible fixtures. The seeded generator uses SplitMix64 and repeats the sequence for the same seed. `TraceParent`, `TraceId`, `SpanId`, and `TraceState` encode as single strings. To update vendor state, `settingValue(_:forKey:)` returns a new value with the entry first, or `nil` for an invalid entry. Adding a new key at the 32-entry limit evicts the last one.
 

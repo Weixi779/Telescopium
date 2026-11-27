@@ -9,7 +9,7 @@
 /// A nonzero 128-bit trace identifier, encoded as 32 lowercase hexadecimal digits.
 public struct TraceId: Sendable, Hashable, Codable {
     private let high: UInt64
-    private let low: UInt64
+    let low: UInt64
 
     public init?(hexString: String) {
         guard hexString.utf8.count == 32 else { return nil }

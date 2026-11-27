@@ -72,6 +72,25 @@ struct TelescopiumTracerTests {
         #expect(span.finish(throwing: nil) == nil)
     }
 
+    @Test("An unsampled operation rethrows its error without describing or exporting it")
+    func unsampledFailureWithExporter() {
+        let exporter = CapturingSpanExporter()
+        let tracer = TelescopiumTracer(exporter: exporter, rootSampler: ProbabilitySampler(0))
+        let error = DescribedError {
+            Issue.record("An unsampled span evaluated errorDescription")
+            return "Offline"
+        }
+
+        #expect(throws: DescribedError.self) {
+            try tracer.withSpan("Fetch audio") { span in
+                span.setMetadata(1, forKey: "attempt")
+                span.addEvent(SpanEvent("Retry"))
+                throw error
+            }
+        }
+        #expect(exporter.records.isEmpty)
+    }
+
     @Test("A context-only span can parent an exported request across suspension")
     func contextOnlyParent() async throws {
         let tracer = TelescopiumTracer()

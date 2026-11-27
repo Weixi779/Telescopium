@@ -28,15 +28,17 @@ flowchart LR
 
 ## 谁创建活跃 span
 
-出口只关心最终耗时、metadata 或错误时，实现 `SpanExporter` 就够了。另一类接入需要在请求发起时由底层 SDK 选择 span ID 或做采样决定。等 exporter 收到快照，子请求可能早已把原来的 ID 发到了下游。`Tracer` 把接入点提前到创建时，并用关联类型表达该实现创建的具体 `Span`。[Tracer 协议](../Sources/Trace/Protocols/Tracer.swift) · [Exporter 协议](../Sources/Trace/Protocols/SpanExporter.swift)
+出口只关心最终耗时、metadata 或错误时，实现 `SpanExporter` 就够了。要决定哪些根需要采样，可以给内置 tracer 传入 `TraceSampler`。需要由底层 SDK 分配 span ID 时，适配器应在创建 span 时接入。等 exporter 收到快照，子请求可能早已把原来的 ID 发到了下游。`Tracer` 把接入点提前到创建时，并用关联类型表达该实现创建的具体 `Span`。[Sampler 协议](../Sources/Trace/Sampling/TraceSampler.swift) · [Tracer 协议](../Sources/Trace/Protocols/Tracer.swift) · [Exporter 协议](../Sources/Trace/Protocols/SpanExporter.swift)
 
 内置实现创建一个共享的 `TelescopiumSpan` 对象，让不同持有者都能更新同一次操作。配置 exporter 后，首次结束的调用在锁内取走记录状态，随后在锁外生成不可变的 `SpanRecord`、将错误转换为 `ErrorInfo` 并调用 exporter。并发结束只会交付一次，读取业务错误描述和执行 exporter 时都已释放 span 的锁。墙钟起止时间用来对齐事件，连续时钟则在系统校时的情况下仍能给出经过的时长。[活跃 span](../Sources/Trace/Tracer/TelescopiumSpan.swift) · [并发与时钟测试](../Tests/TelescopiumTests/Trace/TelescopiumTracerTests.swift)
 
-## 0.1.0 的 sampled 位与本地导出
+## sampled 位与本地导出
 
-`TelescopiumTracer` 创建根 span 时将 trace flags 设为 `00`（`isSampled == false`）。子 span 获得新的 span ID，并继承父级的 flags，包括远端调用方传来的值。0.1.0 的内置 tracer 没有 sampler。需要在根 span 创建时做采样决定的 App，可以注册自己的 `Tracer`。[SpanContext](../Sources/Trace/Domain/SpanContext.swift) · [TraceParent](../Sources/Core/TraceParent/TraceParent.swift)
+采样策略接收根操作名、trace ID、分类和 span kind。按分类配置的规则在操作改名后继续生效。自定义策略也可以按稳定的操作名给某个根单独采样。每个被记录的 span 都把自己的操作名和分类交给 `SpanRecord`。
 
-本地是否记录由 exporter 决定，与传播的 flags 相互独立。假设 App 为 `GET /orders` 创建根 span，并配了 exporter。网络层将该上下文写入请求时，`traceparent` 头以 `-00` 结尾。第一次结束这个 span 仍会交付一份完整的 `SpanRecord`。远端父级传入 `01` 时，即使本地没有 exporter，子 span 也会继续携带 `01`。此时 span 只保留上下文，省去记录状态、锁和时钟，也跳过 metadata 与事件的写入。[TelescopiumTracer](../Sources/Trace/Tracer/TelescopiumTracer.swift)
+显式传入 `rootSampler` 时，内置 tracer 在进入根 span 的闭包前取得采样决定。每个子 span 继承父级的 trace ID、flags 和供应商状态，包括远端调用方传来的值。只有采中的 span 且本地配有 exporter 时才分配记录状态。每个 span 都有自己的 ID，供日志关联和网络传播。[根采样示例](tracing_CN.md#在-app-启动时配置根采样)
+
+省略 sampler 时沿用 0.1.0 的行为。根 span 使用 `00`，子 span 继承父级 flags，配置的 exporter 收到每个结束的 span。已有 App 可以在启动入口显式开启采样。[TelescopiumTracer](../Sources/Trace/Tracer/TelescopiumTracer.swift)
 
 ## 谁启动，谁负责结束
 
