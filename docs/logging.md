@@ -117,7 +117,7 @@ Implement `LogExporter` to add a destination. Implement `LogRecording` if the ap
 
 `Logger()` uses the main library's `OSLogExporter` by default. It checks whether the mapped level is enabled before formatting the message, optional error details, and source location as private text. Structured exporters can also read the record's metadata and trace ID. Accepted records retain their original level in both Debug and Release. System configuration controls unified log visibility and retention.
 
-To display the message or its trace parent in Console, register `UnifiedLogExporter` from `TelescopiumIntegrations` at app startup. By default the message is private and the trace header is omitted. You can enable either option independently. `messagePrivacy: .public` makes the message public. `includeTraceParent: true` appends the record's W3C header as public text when present. Error details and source locations always use private interpolation.
+To display the message or its trace parent in Console, register `UnifiedLogExporter` from `TelescopiumIntegrations` at app startup. By default the message is private and the trace header is omitted. You can enable either option independently. `messagePrivacy: .public` makes the message public. `includeTraceParent: true` writes the record’s W3C header on the first line when present, so a long message can be truncated without losing the public header. Error details and source locations always use private interpolation.
 
 ```swift
 import Telescopium

@@ -117,7 +117,7 @@ withSpan("Refresh queue") { _ in
 
 `Logger()` 默认使用主库的 `OSLogExporter`。它先检查映射后的级别是否启用，再将正文、可选的错误详情和调用位置格式化为 private 文本。结构化 exporter 还可以读取记录的 metadata 和 trace ID。在 Debug 和 Release 构建中，通过过滤的记录都会保留原始级别。统一日志的可见性和保留策略由系统配置决定。
 
-要在 Console 中显示正文或 trace parent，在 App 启动时注册 `TelescopiumIntegrations` 的 `UnifiedLogExporter`。默认配置下正文为 private，省略 trace header。两个选项可以独立设置。`messagePrivacy: .public` 公开正文。开启 `includeTraceParent` 后，带有 trace parent 的记录还会以公开文本输出 W3C header。错误详情和源码位置始终使用 private 插值。
+要在 Console 中显示正文或 trace parent，在 App 启动时注册 `TelescopiumIntegrations` 的 `UnifiedLogExporter`。默认配置下正文为 private，省略 trace header。两个选项可以独立设置。`messagePrivacy: .public` 公开正文。开启 `includeTraceParent` 后，带有 trace parent 的记录会在首行公开输出 W3C header，长正文被系统截断时仍可按 header 关联。错误详情和源码位置始终使用 private 插值。
 
 ```swift
 import Telescopium

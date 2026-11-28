@@ -21,7 +21,7 @@ public struct UnifiedLogExporter: LogExporter {
     private let includeTraceParent: Bool
 
     /// By default the message is private and the trace header is omitted.
-    /// Set `includeTraceParent` to display the record's W3C header publicly when present.
+    /// Set `includeTraceParent` to display the record's W3C header publicly before the message when present.
     /// Error details and source locations always use private interpolation.
     public init(messagePrivacy: MessagePrivacy = .private, includeTraceParent: Bool = false) {
         self.messagePrivacy = messagePrivacy
@@ -38,14 +38,14 @@ public struct UnifiedLogExporter: LogExporter {
         let level: OSLogType
         let message: String
         let details: String
-        let trace: String
+        let tracePrefix: String
 
         fileprivate func write(to logger: os.Logger, privacy: MessagePrivacy) {
             switch privacy {
             case .public:
-                logger.log(level: level, "\(message, privacy: .public)\n\(details, privacy: .private)\(trace, privacy: .public)")
+                logger.log(level: level, "\(tracePrefix, privacy: .public)\(message, privacy: .public)\n\(details, privacy: .private)")
             case .private:
-                logger.log(level: level, "\(message, privacy: .private)\n\(details, privacy: .private)\(trace, privacy: .public)")
+                logger.log(level: level, "\(tracePrefix, privacy: .public)\(message, privacy: .private)\n\(details, privacy: .private)")
             }
         }
     }
@@ -54,7 +54,7 @@ public struct UnifiedLogExporter: LogExporter {
         let level = record.level.osLogType
         guard isEnabled(level) else { return nil }
 
-        let trace = traceParentSuffix(for: record)
+        let tracePrefix = traceParentPrefix(for: record)
         let location = record.location
         var details = ""
         if let error = record.error {
@@ -62,12 +62,12 @@ public struct UnifiedLogExporter: LogExporter {
         }
         details += "[\(location.fileID):\(location.line):\(location.column)] \(location.function)"
 
-        return Entry(level: level, message: record.message, details: details, trace: trace)
+        return Entry(level: level, message: record.message, details: details, tracePrefix: tracePrefix)
     }
 
-    private func traceParentSuffix(for record: LogRecord) -> String {
+    private func traceParentPrefix(for record: LogRecord) -> String {
         guard includeTraceParent, let parent = record.traceParent else { return "" }
-        return "\ntraceparent: \(parent.headerValue)"
+        return "traceparent: \(parent.headerValue)\n"
     }
 }
 

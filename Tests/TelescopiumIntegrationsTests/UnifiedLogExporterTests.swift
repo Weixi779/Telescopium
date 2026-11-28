@@ -51,7 +51,7 @@ struct UnifiedLogExporterTests {
         let entry = try #require(UnifiedLogExporter().entry(for: record) { _ in true })
         #expect(entry.message == "Buffering")
         #expect(entry.details == "PlaybackError: Stream timed out\n[Player.swift:10:8] play()")
-        #expect(entry.trace.isEmpty)
+        #expect(entry.tracePrefix.isEmpty)
 
         let plain = try #require(UnifiedLogExporter().entry(for: playbackRecord()) { _ in true })
         #expect(plain.details == "[Player.swift:10:8] play()")
@@ -70,8 +70,18 @@ struct UnifiedLogStoreTests {
         TraceScope.$current.withValue(.root()) { exporter.export(record) }
 
         var expected = [privacy == .public ? "Buffering" : "<private>", "<private>"]
-        if includeTraceParent { expected.append("traceparent: \(parent.headerValue)") }
+        if includeTraceParent { expected.insert("traceparent: \(parent.headerValue)", at: 0) }
         try Self.expectOutput(expected, category: record.category, since: record.timestamp, subsystem: record.subsystem)
+    }
+
+    @Test func longPublicMessageKeepsTheCompleteTraceParentOnTheFirstLine() throws {
+        let parent = TraceParent.random()
+        var record = playbackRecord(parent: parent)
+        record.message = String(repeating: "x", count: 8192)
+        UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: true).export(record)
+
+        let entry = try Self.storedEntry(category: record.category, since: record.timestamp, subsystem: record.subsystem)
+        #expect(entry.composedMessage.hasPrefix("traceparent: \(parent.headerValue)\nxxx"))
     }
 
     @Test func defaultsKeepMessagePrivateAndOmitHeader() throws {
@@ -102,7 +112,7 @@ struct UnifiedLogStoreTests {
                 return span.context.traceParent
             }
             try UnifiedLogStoreTests.expectOutput(
-                ["Buffering", "<private>", "traceparent: \(parent.headerValue)"],
+                ["traceparent: \(parent.headerValue)", "Buffering", "<private>"],
                 category: category,
                 since: start,
                 subsystem: Bundle.main.bundleIdentifier ?? "app",
@@ -118,13 +128,7 @@ struct UnifiedLogStoreTests {
         since start: Date,
         subsystem: String,
     ) throws {
-        let store = try OSLogStore(scope: .currentProcessIdentifier)
-        let entries = try store.getEntries(
-            at: store.position(date: start),
-            matching: NSPredicate(format: "subsystem == %@ AND category == %@", subsystem, category.rawValue),
-        ).compactMap { $0 as? OSLogEntryLog }
-        try #require(entries.count == 1)
-        let entry = entries[0]
+        let entry = try storedEntry(category: category, since: start, subsystem: subsystem)
         #expect(entry.level == level)
         // Read privacy markers even on machines configured to show private data.
         let text = try entry.components.map { component in
@@ -135,5 +139,15 @@ struct UnifiedLogStoreTests {
             return try literal + #require(component.argumentStringValue, "Unexpected public non-string field: \(component.placeholder)")
         }.joined()
         #expect(text.components(separatedBy: "\n") == expected)
+    }
+
+    private static func storedEntry(category: TelemetryCategory, since start: Date, subsystem: String) throws -> OSLogEntryLog {
+        let store = try OSLogStore(scope: .currentProcessIdentifier)
+        let entries = try store.getEntries(
+            at: store.position(date: start),
+            matching: NSPredicate(format: "subsystem == %@ AND category == %@", subsystem, category.rawValue),
+        ).compactMap { $0 as? OSLogEntryLog }
+        try #require(entries.count == 1)
+        return entries[0]
     }
 }
