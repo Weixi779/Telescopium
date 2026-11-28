@@ -104,6 +104,25 @@ struct LoggerTests {
         #expect(record.category == logged.category)
     }
 
+    @Test(arguments: [("\tplay back\n", "play back"), ("\u{00A0}\n", "Default")])
+    func logsAndSpansUseTheSameSamplingCategory(input: String, expected: String) throws {
+        let category = TelemetryCategory(rawValue: input)
+        let rates = try JSONDecoder().decode(
+            [TelemetryCategory: Double].self,
+            from: JSONEncoder().encode([" \(expected) ": 1.0]),
+        )
+        let sampler = CategorySampler(overrides: rates.mapValues(ProbabilitySampler.init), fallback: ProbabilitySampler(0))
+        let spans = CapturingSpanExporter()
+        let tracer = TelescopiumTracer(exporter: spans, rootSampler: sampler)
+        let logs = CaptureExporter()
+        tracer.withSpan("Play", category: category) { span in
+            #expect(span.context.traceParent.isSampled)
+            Logger(category: category, recorder: LogRecorder(exporters: [logs])).info("Playing")
+        }
+        #expect(logs.records.map(\.category.rawValue) == [expected])
+        #expect(spans.records.map { $0.category?.rawValue } == [expected])
+    }
+
     @Test("Log records read and write the original string category without normalizing it")
     func categoryWireFormat() throws {
         let legacy = """
@@ -115,6 +134,17 @@ struct LoggerTests {
         let encoded = try JSONEncoder().encode(record)
         let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         #expect(object["category"] as? String == " Playback ")
+
+        let newRecord = LogRecord(
+            timestamp: record.timestamp,
+            level: record.level,
+            category: record.category,
+            subsystem: record.subsystem,
+            message: record.message,
+            location: record.location,
+            metadata: record.metadata,
+        )
+        #expect(newRecord.category.rawValue == "Playback")
     }
 
     @Test("Logger struct initialization with string category")

@@ -40,7 +40,7 @@ public extension Tracer {
         ofKind kind: SpanKind = .internal,
         _ operation: (any Telescopium.Span) throws -> Result,
     ) rethrows -> Result {
-        let span = startSpan(name, category: category, ofKind: kind, parent: TraceScope.current)
+        let span = startSpan(name, category: category?.normalized, ofKind: kind, parent: TraceScope.current)
         do {
             let result = try span.withCurrent {
                 try operation(span)
@@ -61,7 +61,7 @@ public extension Tracer {
         isolation: isolated (any Actor)? = #isolation,
         _ operation: (any Telescopium.Span) async throws -> Result,
     ) async rethrows -> Result {
-        let span = startSpan(name, category: category, ofKind: kind, parent: TraceScope.current)
+        let span = startSpan(name, category: category?.normalized, ofKind: kind, parent: TraceScope.current)
         do {
             let result = try await span.withCurrent(isolation: isolation) {
                 try await operation(span)

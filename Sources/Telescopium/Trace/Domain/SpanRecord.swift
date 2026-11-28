@@ -40,7 +40,7 @@ public struct SpanRecord: Sendable, Equatable, Codable {
         error: ErrorInfo? = nil,
     ) {
         self.name = name
-        self.category = category
+        self.category = category?.normalized
         self.kind = kind
         self.context = context
         self.parentSpanId = parentSpanId

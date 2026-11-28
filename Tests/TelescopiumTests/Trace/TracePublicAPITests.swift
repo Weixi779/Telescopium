@@ -63,6 +63,15 @@ struct TracePublicAPITests {
         let legacy = try JSONDecoder().decode(SpanRecord.self, from: JSONSerialization.data(withJSONObject: fields))
         #expect(legacy.category == nil)
         #expect(legacy.context == context)
+
+        fields["category"] = " Request "
+        let padded = try JSONDecoder().decode(SpanRecord.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(padded.category?.rawValue == " Request ")
+        let reencoded = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(padded)) as? [String: Any])
+        #expect(reencoded["category"] as? String == " Request ")
+
+        let fresh = SpanRecord(name: "Request", category: padded.category, kind: .client, context: context, startTime: start, endTime: end, duration: .zero)
+        #expect(fresh.category?.rawValue == "Request")
     }
 
     @Test("A completed request round-trips with its parent, ordered events, metadata, and error")
