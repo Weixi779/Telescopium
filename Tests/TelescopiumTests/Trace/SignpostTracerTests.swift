@@ -16,16 +16,32 @@ struct SignpostTracerTests {
 
     private struct CountingTracer: Tracer {
         let endCalls = LockedValue(0)
+        let categories = LockedValue<[TelemetryCategory?]>([])
         let base = TelescopiumTracer()
 
         func startSpan(_ name: String, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
             base.startSpan(name, ofKind: kind, parent: parent)
         }
 
+        func startSpan(_ name: String, category: TelemetryCategory?, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
+            categories.withLock { $0.append(category) }
+            return base.startSpan(name, category: category, ofKind: kind, parent: parent)
+        }
+
         func endSpan(_ span: TelescopiumSpan, throwing error: (any Error)?) {
             endCalls.withLock { $0 += 1 }
             base.endSpan(span, throwing: error)
         }
+    }
+
+    @Test func customTracerReceivesNormalizedCategoriesAtStart() async {
+        let base = CountingTracer()
+        base.withSpan("Sync", category: " playback ") { _ in }
+        await base.withSpan("Async", category: "\t") { _ in await Task.yield() }
+        let decorated = base.signposted(by: .disabled)
+        let manual = decorated.startSpan("Manual", category: "\nplayback", ofKind: .internal, parent: nil)
+        decorated.endSpan(manual, throwing: nil)
+        #expect(base.categories.withLock { $0 } == ["playback", .default, "playback"])
     }
 
     @Test(arguments: [OSSignposter.disabled, OSSignposter(subsystem: "TelescopiumTests", category: .pointsOfInterest)])

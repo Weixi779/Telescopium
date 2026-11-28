@@ -27,8 +27,7 @@ public struct Logger: Sendable {
         metadata: [String: Any] = [:],
         recorder: (any LogRecording)? = nil,
     ) {
-        let trimmed = category.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.category = trimmed.isEmpty ? Self.defaultCategory : TelemetryCategory(rawValue: trimmed)
+        self.category = category.normalized
         self.defaultMetadata = Metadata(converting: metadata)
         self.explicitRecorder = recorder
     }

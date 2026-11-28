@@ -16,7 +16,7 @@ public struct RootSamplingContext: Sendable, Hashable {
     public init(name: String, traceId: TraceId, category: TelemetryCategory? = .default, kind: SpanKind) {
         self.name = name
         self.traceId = traceId
-        self.category = category
+        self.category = category?.normalized
         self.kind = kind
     }
 }

@@ -11,8 +11,16 @@ public struct CategorySampler: TraceSampler {
     private let overrides: [TelemetryCategory: any TraceSampler]
     private let fallback: any TraceSampler
 
+    /// An exact normalized spelling wins a collision. Otherwise the first raw spelling in lexical order wins.
     public init(overrides: [TelemetryCategory: any TraceSampler], fallback: any TraceSampler) {
-        self.overrides = overrides
+        var policies: [TelemetryCategory: any TraceSampler] = [:]
+        for (key, policy) in overrides.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            let category = key.normalized
+            if policies[category] == nil {
+                policies[category] = overrides[category] ?? policy
+            }
+        }
+        self.overrides = policies
         self.fallback = fallback
     }
 

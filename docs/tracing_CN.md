@@ -84,7 +84,7 @@ func play(prepareAudio: () async throws -> Void) async throws {
 
 每个根只调用一次 `shouldSample`。内置比例策略按 trace ID 判定，同一 ID 和比例得到相同结果。子 span 继承本地或远端父级的全部 flags 和 `tracestate`，即使子操作用了另一个分类。跳过采集的 span 仍有可供日志和网络传播的上下文。只设置 `rootSampler` 也能把决定传播到下游。`signposted(by:)` 继续按 signposter 的启用状态生成区间。
 
-`withSpan("Play")` 和 `Logger()` 共用 `TelemetryCategory.default`（`"Default"`）。采样表里的 `.default` 规则会命中省略分类的根，显式传 `category: nil` 则走 `CategorySampler` 的 fallback。Exporter 可以从 `SpanRecord.category` 读取每个 span 自己的分类，即使子操作和父级属于不同模块。缺少该字段的旧记录解码为 `nil`。
+`withSpan("Play")` 和 `Logger()` 共用 `TelemetryCategory.default`（`"Default"`）。采样表里的 `.default` 规则会命中省略分类的根，全空白分类也会命中 `.default`。`" playback "` 和 `"playback"` 命中同一条规则。多个配置键归到同一分类时，优先选用规范拼写。只有带空白的拼写时，按原文的字典序取第一项。显式传 `category: nil` 则走 `CategorySampler` 的 fallback。Exporter 可以从 `SpanRecord.category` 读取每个 span 自己的分类，即使子操作和父级属于不同模块。旧记录的分类原文在解码和重新编码时保留，缺少分类字段时解码为 `nil`。
 
 `[TelemetryCategory: Double]` 采样率表编码为 JSON 对象，例如 `{"Default":0.01,"playback":0.1}`。App 解码后可以用 `rates.mapValues(ProbabilitySampler.init)` 生成各分类的策略。
 

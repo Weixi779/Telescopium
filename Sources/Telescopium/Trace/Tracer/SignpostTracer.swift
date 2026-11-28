@@ -41,7 +41,7 @@ private struct SignpostTracer<Base: Tracer>: Tracer {
     }
 
     func startSpan(_ name: String, category: TelemetryCategory?, ofKind kind: SpanKind, parent: SpanContext?) -> Span {
-        let span = base.startSpan(name, category: category, ofKind: kind, parent: parent)
+        let span = base.startSpan(name, category: category?.normalized, ofKind: kind, parent: parent)
         guard signposter.isEnabled else { return Span(base: span, interval: nil) }
 
         let interval = signposter.beginInterval(

@@ -58,7 +58,7 @@ public struct LogRecord: Sendable, Equatable, Codable {
     ) {
         self.timestamp = timestamp
         self.level = level
-        self.category = category
+        self.category = category.normalized
         self.subsystem = subsystem
         self.message = message
         self.location = location

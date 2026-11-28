@@ -56,6 +56,17 @@ struct TraceSamplerTests {
         #expect(try JSONDecoder().decode([String: Double].self, from: encoded) == ["playback": 0.1, "Default": 0.25])
     }
 
+    @Test func normalizedOverrideCollisionsHaveStablePrecedence() {
+        let off = ProbabilitySampler(0)
+        let on = ProbabilitySampler(1)
+        let root = RootSamplingContext(name: "Play", traceId: .random(), category: "  playback\t", kind: .internal)
+        #expect(root.category?.rawValue == "playback")
+        let exact = CategorySampler(overrides: [" playback": on, "playback": off], fallback: on)
+        #expect(!exact.shouldSample(root))
+        let aliases = CategorySampler(overrides: [" playback": on, "playback ": off], fallback: off)
+        #expect(aliases.shouldSample(root))
+    }
+
     @Test("Omitted categories share the logger default in scoped and manually started spans")
     func defaultCategory() {
         let exporter = CapturingSpanExporter()
