@@ -123,18 +123,34 @@ final class OrderDetailsScreen {
 
 `TraceParent` 包含 trace ID、发送方当前 span 的 ID 和 flags。这个 span 会成为接收方的父级。`TraceState` 保存有序的供应商条目。`SpanContext` 将这两个值与 `isRemote` 放在一起，用后者标识从其他进程提取的上下文。本地子 span 继承 trace ID、flags 和 state，生成新的 span ID，并将 `isRemote` 设为 `false`。
 
-由网络层决定哪些目的地需要传递这些 header。对于需要向下游传播上下文的请求，在客户端 span 内调用下面的函数。
+在构造出站请求的 target 添加可选 product `TelescopiumIntegrations`，将客户端 span 的上下文传给 `URLRequest.setTraceContext(_:)`。由 App 网络层决定哪些目的地可以收到这些 header，跟随重定向前对新 URL 再做一次相同判断。
 
 ```swift
 import Foundation
+import Telescopium
+import TelescopiumIntegrations
 
-func attachTraceContext(to request: inout URLRequest) {
-    guard let context = TraceScope.current else { return }
-    request.setValue(context.traceParent.headerValue, forHTTPHeaderField: "traceparent")
-    let state = context.traceState.headerValue
-    request.setValue(state.isEmpty ? nil : state, forHTTPHeaderField: "tracestate")
+func prepareForSend(_ request: URLRequest, context: SpanContext) -> URLRequest {
+    var request = request
+    let url = request.url
+    let isFirstParty = url?.scheme?.lowercased() == "https"
+        && url?.host?.lowercased() == "api.example.com"
+        && (url?.port ?? 443) == 443
+    request.setTraceContext(isFirstParty ? context : nil)
+    return request
+}
+
+func fetchPlaybackInfo(
+    from url: URL,
+    send: (URLRequest) async throws -> Data
+) async throws -> Data {
+    try await withSpan("GET /episodes/{id}/playback", ofKind: .client) { span in
+        try await send(prepareForSend(URLRequest(url: url), context: span.context))
+    }
 }
 ```
+
+这个方法会替换请求上已有的 `traceparent` 和 `tracestate`，未采样的 span 也会传递原有 flags。新上下文的 state 为空时会删除旧的 `tracestate`。传 `nil` 会同时删除这两个 header。其他 header 都会保留。
 
 接收方先读取 header、绑定远端父上下文，再开启 server span。下面的处理会在 parent 缺失或无效时从新根开始。只要 parent 有效，即使供应商状态缺失或无效，也可以继续同一条 trace。
 

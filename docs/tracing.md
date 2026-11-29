@@ -123,18 +123,34 @@ Create the owner when the screen opens and call `close()` when that screen lifet
 
 `TraceParent` holds a trace ID, the sending span's ID, and flags. The sender's span becomes the receiver's parent. `TraceState` carries ordered vendor entries. `SpanContext` combines both values with `isRemote`, which identifies a context extracted from another process. A local child inherits the trace ID, flags, and state, gets a fresh span ID, and has `isRemote == false`.
 
-The network layer chooses which destinations receive the headers. Call the following helper inside the outgoing client span for a request intended to propagate its context.
+Add the optional `TelescopiumIntegrations` product to the target that prepares outgoing requests. Pass the client span’s context to `URLRequest.setTraceContext(_:)`. The app’s network layer chooses which destinations may receive it and applies the same rule to the new URL before following a redirect.
 
 ```swift
 import Foundation
+import Telescopium
+import TelescopiumIntegrations
 
-func attachTraceContext(to request: inout URLRequest) {
-    guard let context = TraceScope.current else { return }
-    request.setValue(context.traceParent.headerValue, forHTTPHeaderField: "traceparent")
-    let state = context.traceState.headerValue
-    request.setValue(state.isEmpty ? nil : state, forHTTPHeaderField: "tracestate")
+func prepareForSend(_ request: URLRequest, context: SpanContext) -> URLRequest {
+    var request = request
+    let url = request.url
+    let isFirstParty = url?.scheme?.lowercased() == "https"
+        && url?.host?.lowercased() == "api.example.com"
+        && (url?.port ?? 443) == 443
+    request.setTraceContext(isFirstParty ? context : nil)
+    return request
+}
+
+func fetchPlaybackInfo(
+    from url: URL,
+    send: (URLRequest) async throws -> Data
+) async throws -> Data {
+    try await withSpan("GET /episodes/{id}/playback", ofKind: .client) { span in
+        try await send(prepareForSend(URLRequest(url: url), context: span.context))
+    }
 }
 ```
+
+The method replaces `traceparent` and `tracestate`, including on a reused request. An unsampled span still carries its flags. An empty trace state removes the old `tracestate`. Passing `nil` removes both headers. Other headers are preserved.
 
 At the receiving boundary, parse the headers and bind the remote context before starting the server span. Start a fresh root on an invalid or missing parent. A valid parent can still be used when vendor state is missing or malformed.
 
