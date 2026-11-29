@@ -31,7 +31,7 @@ Telescopium 为 Apple 平台的 Swift 应用提供结构化日志、链路追踪
 .product(name: "Telescopium", package: "Telescopium")
 ```
 
-需要日志关联或可配置的 Console 输出时，在 App target 另加 `.product(name: "TelescopiumIntegrations", package: "Telescopium")`。请使用包含这个 product 的 checkout 或版本。`0.1.0` 标签只包含主库。
+需要日志关联、可配置的 Console 输出或通过 `URLRequest` 传播追踪上下文时，在 App target 另加 `.product(name: "TelescopiumIntegrations", package: "Telescopium")`。请使用包含这个 product 的 checkout 或版本。`0.1.0` 标签只包含主库。
 
 ## 快速开始
 

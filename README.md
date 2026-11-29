@@ -31,7 +31,7 @@ For a local checkout, use `.package(path: "../Telescopium")`. Add the main produ
 .product(name: "Telescopium", package: "Telescopium")
 ```
 
-For trace-enriched logs and configurable Console output, also add `.product(name: "TelescopiumIntegrations", package: "Telescopium")` to the app target. Use a checkout or version that contains this product. The 0.1.0 tag contains only the main library.
+For trace-enriched logs, configurable Console output, or trace propagation on `URLRequest`, also add `.product(name: "TelescopiumIntegrations", package: "Telescopium")` to the app target. Use a checkout or version that contains this product. The 0.1.0 tag contains only the main library.
 
 ## Quick start
 
