@@ -140,15 +140,36 @@ func prepareForSend(_ request: URLRequest, context: SpanContext) -> URLRequest {
     return request
 }
 
-func fetchPlaybackInfo(
-    from url: URL,
-    send: (URLRequest) async throws -> Data
-) async throws -> Data {
+private final class PlaybackRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    private let context: SpanContext
+
+    init(context: SpanContext) {
+        self.context = context
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        prepareForSend(request, context: context)
+    }
+}
+
+func fetchPlaybackInfo(from url: URL) async throws -> Data {
     try await withSpan("GET /episodes/{id}/playback", ofKind: .client) { span in
-        try await send(prepareForSend(URLRequest(url: url), context: span.context))
+        let request = prepareForSend(URLRequest(url: url), context: span.context)
+        let delegate = PlaybackRedirectDelegate(context: span.context)
+        let (data, _) = try await URLSession.shared.data(for: request, delegate: delegate)
+        return data
     }
 }
 ```
+
+For default and ephemeral sessions, the task delegate receives a new request for each HTTP redirect. It calls `prepareForSend` with the new URL request and the client span context saved when the task started. If the redirect target falls outside the allowed origin, both trace headers are cleared before the request continues.
+
+Background sessions follow redirects automatically and skip this callback. For background transfers that may redirect outside your allowed origins, omit the trace headers on the initial request. [Apple’s redirect delegate documentation](https://developer.apple.com/documentation/foundation/urlsessiontaskdelegate/urlsession%28_%3Atask%3Awillperformhttpredirection%3Anewrequest%3Acompletionhandler%3A%29)
 
 The method replaces `traceparent` and `tracestate`, including on a reused request. An unsampled span still carries its flags. An empty trace state removes the old `tracestate`. Passing `nil` removes both headers. Other headers are preserved.
 
