@@ -50,10 +50,17 @@ struct URLRequestTraceContextTests {
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
     }
 
-    @Test func nilRemovesOnlyTheTraceHeaders() throws {
+    @Test func nilClearsTraceHeadersEvenInsideAClientSpan() throws {
         var request = try playbackRequest(withTraceHeaders: true)
+        let state = try #require(TraceState(headerValue: stateHeader))
+        let parent = SpanContext(traceParent: .random(), traceState: state)
 
-        request.setTraceContext(nil)
+        TraceScope.$current.withValue(parent) {
+            TelescopiumTracer().withSpan("Fetch playback", ofKind: .client) { _ in
+                #expect(TraceScope.current?.traceState == state)
+                request.setTraceContext(nil)
+            }
+        }
 
         #expect(request.value(forHTTPHeaderField: "traceparent") == nil)
         #expect(request.value(forHTTPHeaderField: "tracestate") == nil)

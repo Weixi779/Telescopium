@@ -140,15 +140,36 @@ func prepareForSend(_ request: URLRequest, context: SpanContext) -> URLRequest {
     return request
 }
 
-func fetchPlaybackInfo(
-    from url: URL,
-    send: (URLRequest) async throws -> Data
-) async throws -> Data {
+private final class PlaybackRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    private let context: SpanContext
+
+    init(context: SpanContext) {
+        self.context = context
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        prepareForSend(request, context: context)
+    }
+}
+
+func fetchPlaybackInfo(from url: URL) async throws -> Data {
     try await withSpan("GET /episodes/{id}/playback", ofKind: .client) { span in
-        try await send(prepareForSend(URLRequest(url: url), context: span.context))
+        let request = prepareForSend(URLRequest(url: url), context: span.context)
+        let delegate = PlaybackRedirectDelegate(context: span.context)
+        let (data, _) = try await URLSession.shared.data(for: request, delegate: delegate)
+        return data
     }
 }
 ```
+
+使用默认或临时（ephemeral）session 时，每次 HTTP 重定向都会把新请求交给 task delegate。示例用任务开始时保存的客户端 span 上下文，对新请求再调用一次 `prepareForSend`。如果新 URL 不符合域名、协议或端口规则，就会在继续请求前清除这两个追踪头。
+
+后台 session 会自动跟随重定向，跳过这个回调。后台传输若可能跳转到允许范围以外的地址，初始请求就应省略这两个追踪头。[Apple 重定向回调文档](https://developer.apple.com/documentation/foundation/urlsessiontaskdelegate/urlsession%28_%3Atask%3Awillperformhttpredirection%3Anewrequest%3Acompletionhandler%3A%29)
 
 这个方法会替换请求上已有的 `traceparent` 和 `tracestate`，未采样的 span 也会传递原有 flags。新上下文的 state 为空时会删除旧的 `tracestate`。传 `nil` 会同时删除这两个 header。其他 header 都会保留。
 
