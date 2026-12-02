@@ -8,11 +8,25 @@
 
 import os
 
-/// Writes the message, optional error, and source location as private text in Apple's unified log.
-public struct OSLogExporter: LogExporter {
+/// Writes the message and optional error as private text in Apple's unified log.
+public struct OSLogExporter: CallSiteLogExporter {
     public init() {}
 
     public func export(_ record: LogRecord) {
+        withEnabledLog(for: record) { logger, level, message in
+            let location = record.location
+            let text = "\(message)\n[\(location.fileID):\(location.line):\(location.column)] \(location.function)"
+            logger.log(level: level, "\(text, privacy: .private)")
+        }
+    }
+
+    public func export(_ record: LogRecord, callSite: LogCallSite) {
+        withEnabledLog(for: record) { logger, level, message in
+            callSite.write(to: logger, level: level, private: message)
+        }
+    }
+
+    private func withEnabledLog(for record: LogRecord, write: (os.Logger, OSLogType, String) -> Void) {
         let log = OSLog(subsystem: record.subsystem, category: record.category.rawValue)
         let level = record.level.osLogType
         guard log.isEnabled(type: level) else { return }
@@ -21,14 +35,11 @@ public struct OSLogExporter: LogExporter {
         if let error = record.error {
             message += "\n\(error.typeName): \(error.message)"
         }
-        let location = record.location
-        message += "\n[\(location.fileID):\(location.line):\(location.column)] \(location.function)"
-
-        os.Logger(log).log(level: level, "\(message, privacy: .private)")
+        write(os.Logger(log), level, message)
     }
 }
 
-private extension LogLevel {
+package extension LogLevel {
     var osLogType: OSLogType {
         switch self {
         case .debug: .debug

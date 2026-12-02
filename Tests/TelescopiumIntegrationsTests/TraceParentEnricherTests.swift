@@ -70,7 +70,7 @@ struct TraceParentEnricherTests {
                     #expect(record.traceParent == parent)
                     received()
                 }
-                Log.register(recorder: LogRecorder(exporters: [capture]), enrichers: [.traceParent])
+                Log.register(recorder: LogRecorder(enrichers: [.traceParent], exporters: [capture]))
                 TraceScope.$current.withValue(SpanContext(traceParent: parent)) { logger.info("Playing") }
             }
         }

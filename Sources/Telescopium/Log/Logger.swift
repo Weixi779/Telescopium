@@ -15,7 +15,7 @@ public struct Logger: Sendable {
     private static let subsystem = Bundle.main.bundleIdentifier ?? "app"
     public static let defaultCategory: TelemetryCategory = .default
     private let category: TelemetryCategory
-    private let explicitRecorder: (any LogRecording)?
+    private let explicitRecorder: LogRecorder?
 
     /// Metadata applied to every record from this logger.
     private let defaultMetadata: Metadata
@@ -25,7 +25,7 @@ public struct Logger: Sendable {
     public init(
         category: TelemetryCategory = Logger.defaultCategory,
         metadata: [String: Any] = [:],
-        recorder: (any LogRecording)? = nil,
+        recorder: LogRecorder? = nil,
     ) {
         self.category = category.normalized
         self.defaultMetadata = Metadata(converting: metadata)
@@ -35,7 +35,7 @@ public struct Logger: Sendable {
     public init(
         category: String,
         metadata: [String: Any] = [:],
-        recorder: (any LogRecording)? = nil,
+        recorder: LogRecorder? = nil,
     ) {
         self.init(category: TelemetryCategory(rawValue: category), metadata: metadata, recorder: recorder)
     }
@@ -45,143 +45,65 @@ public struct Logger: Sendable {
         msg: () -> String,
         error: (any Error)?,
         metadata: () -> [String: Any],
-        file: StaticString,
-        function: StaticString,
-        line: Int,
-        column: Int,
+        callSite: LogCallSite,
     ) {
-        let configuration = Log.currentConfiguration
-        let recorder = explicitRecorder ?? configuration.recorder
-        guard recorder.isEnabled(for: level) else { return }
-
-        var record = LogRecord(
-            timestamp: Date(),
-            level: level,
-            category: category,
-            subsystem: Self.subsystem,
-            message: msg(),
-            location: LogSourceLocation(
-                fileID: String(describing: file),
-                function: String(describing: function),
-                line: line,
-                column: column,
-            ),
-            error: error.map(ErrorInfo.init),
-            metadata: defaultMetadata.merging(overrides: Metadata(converting: metadata())),
-        )
-        for enricher in configuration.enrichers {
-            record = enricher.process(record)
+        let recorder = explicitRecorder ?? Log.currentRecorder
+        recorder.record(level: level, callSite: callSite) {
+            LogRecord(
+                timestamp: Date(),
+                level: level,
+                category: category,
+                subsystem: Self.subsystem,
+                message: msg(),
+                location: callSite.location,
+                error: error.map(ErrorInfo.init),
+                metadata: defaultMetadata.merging(overrides: Metadata(converting: metadata())),
+            )
         }
-        recorder.record(record)
     }
 
-    /// Logs an informational message.
-    public func info(
-        _ msg: @autoclosure () -> String,
-        error: (any Error)? = nil,
-        metadata: @autoclosure () -> [String: Any] = [:],
-        file: StaticString = #fileID,
-        function: StaticString = #function,
-        line: Int = #line,
-        column: Int = #column,
-    ) {
-        emitRecord(
-            level: .info,
-            msg: msg,
-            error: error,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line,
-            column: column,
-        )
-    }
-
-    /// Sends a debug record to the selected recorder.
     public func debug(
         _ msg: @autoclosure () -> String,
         error: (any Error)? = nil,
         metadata: @autoclosure () -> [String: Any] = [:],
-        file: StaticString = #fileID,
-        function: StaticString = #function,
-        line: Int = #line,
-        column: Int = #column,
+        callSite: LogCallSite = #logSite(),
     ) {
-        emitRecord(
-            level: .debug,
-            msg: msg,
-            error: error,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line,
-            column: column,
-        )
+        emitRecord(level: .debug, msg: msg, error: error, metadata: metadata, callSite: callSite)
     }
 
-    /// Logs a warning about an unexpected or recoverable condition.
+    public func info(
+        _ msg: @autoclosure () -> String,
+        error: (any Error)? = nil,
+        metadata: @autoclosure () -> [String: Any] = [:],
+        callSite: LogCallSite = #logSite(),
+    ) {
+        emitRecord(level: .info, msg: msg, error: error, metadata: metadata, callSite: callSite)
+    }
+
     public func warning(
         _ msg: @autoclosure () -> String,
         error: (any Error)? = nil,
         metadata: @autoclosure () -> [String: Any] = [:],
-        file: StaticString = #fileID,
-        function: StaticString = #function,
-        line: Int = #line,
-        column: Int = #column,
+        callSite: LogCallSite = #logSite(),
     ) {
-        emitRecord(
-            level: .warning,
-            msg: msg,
-            error: error,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line,
-            column: column,
-        )
+        emitRecord(level: .warning, msg: msg, error: error, metadata: metadata, callSite: callSite)
     }
 
-    /// Logs an error message for error conditions and failures.
     public func error(
         _ msg: @autoclosure () -> String,
         error: (any Error)? = nil,
         metadata: @autoclosure () -> [String: Any] = [:],
-        file: StaticString = #fileID,
-        function: StaticString = #function,
-        line: Int = #line,
-        column: Int = #column,
+        callSite: LogCallSite = #logSite(),
     ) {
-        emitRecord(
-            level: .error,
-            msg: msg,
-            error: error,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line,
-            column: column,
-        )
+        emitRecord(level: .error, msg: msg, error: error, metadata: metadata, callSite: callSite)
     }
 
-    /// Logs a potential bug, such as a violated program invariant.
     public func fault(
         _ msg: @autoclosure () -> String,
         error: (any Error)? = nil,
         metadata: @autoclosure () -> [String: Any] = [:],
-        file: StaticString = #fileID,
-        function: StaticString = #function,
-        line: Int = #line,
-        column: Int = #column,
+        callSite: LogCallSite = #logSite(),
     ) {
-        emitRecord(
-            level: .fault,
-            msg: msg,
-            error: error,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line,
-            column: column,
-        )
+        emitRecord(level: .fault, msg: msg, error: error, metadata: metadata, callSite: callSite)
     }
 }

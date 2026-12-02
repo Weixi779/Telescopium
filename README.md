@@ -8,7 +8,7 @@
 
 English | [简体中文](README_CN.md)
 
-Structured logging, scoped tracing, and metrics for Swift apps on Apple platforms. The package provides `Telescopium` and the optional `TelescopiumIntegrations` library. Both use only Apple platform SDKs.
+Structured logging, scoped tracing, and metrics for Swift apps on Apple platforms. The package provides `Telescopium` and the optional `TelescopiumIntegrations` library. The default logging macro uses SwiftSyntax at build time.
 
 - Log to Apple's unified log by default, or forward structured records to an app-owned exporter.
 - Trace synchronous and asynchronous work with `withSpan`, including nested requests and operations that throw.
@@ -22,7 +22,7 @@ Requires Swift tools 6.2 or later (Xcode 26+) and iOS 16+, macOS 13+, tvOS 16+, 
 Add the repository in Xcode under **Package Dependencies**. In a SwiftPM manifest, use the following package dependency.
 
 ```swift
-.package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.2.0")
+.package(url: "https://github.com/Weixi779/Telescopium.git", from: "1.0.0")
 ```
 
 For a local checkout, use `.package(path: "../Telescopium")`. Add the main product to targets that emit telemetry.
@@ -31,7 +31,7 @@ For a local checkout, use `.package(path: "../Telescopium")`. Add the main produ
 .product(name: "Telescopium", package: "Telescopium")
 ```
 
-For trace-enriched logs, configurable Console output, or trace propagation on `URLRequest`, also add `.product(name: "TelescopiumIntegrations", package: "Telescopium")` to the app target. Use a checkout or version that contains this product. The 0.1.0 tag contains only the main library.
+For trace-enriched logs, configurable Console output, or trace propagation on `URLRequest`, also add `.product(name: "TelescopiumIntegrations", package: "Telescopium")` to the app target.
 
 ## Quick start
 
@@ -59,6 +59,8 @@ try withSpan("Decode chapters") { _ in
 ```
 
 The log goes to Apple's unified log. In Console, enable Info messages and filter by category `Playback`. The default exporter marks the text as private, so visibility depends on the system logging configuration. When the operation ends, the span exporter prints `Decode chapters` and its elapsed duration to standard output.
+
+A live Xcode console entry links to the business logging line, including calls through helpers that forward their site. [Logging migration](docs/logging.md#xcode-source-navigation-and-migration)
 
 To attach the active span identity to log records, register the optional `.traceParent` enricher. [Log correlation example](docs/logging.md#correlate-logs-with-the-current-span)
 

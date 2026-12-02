@@ -22,6 +22,6 @@ public struct TraceParentEnricher: LogEnricher {
 }
 
 public extension LogEnricher where Self == TraceParentEnricher {
-    /// Use `.traceParent` in the ordered list passed to `Log.register(recorder:enrichers:)`.
+    /// Use `.traceParent` in the ordered list owned by the `LogRecorder`.
     static var traceParent: Self { Self() }
 }

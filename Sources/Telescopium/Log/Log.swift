@@ -6,27 +6,15 @@
 //  Copyright © 2026 Telescopium.
 //
 
-/// Configures enrichment and recording for the application's loggers.
+/// Selects the pipeline used by loggers without an explicit recorder.
 public enum Log {
-    struct Configuration: Sendable {
-        let recorder: any LogRecording
-        let enrichers: [any LogEnricher]
+    private static let fallback = LogRecorder()
+
+    public static func register(recorder: LogRecorder) {
+        ServiceRegistry.application.register(LogRecorder.self, instance: recorder)
     }
 
-    private static let fallback = Configuration(recorder: LogRecorder(), enrichers: [])
-
-    /// Replaces the application recorder and ordered enrichers together.
-    /// Each log call uses one configuration. Explicitly bound loggers use its enrichers
-    /// and continue sending the result to their own recorder.
-    public static func register(
-        recorder: any LogRecording,
-        enrichers: [any LogEnricher] = [],
-    ) {
-        let configuration = Configuration(recorder: recorder, enrichers: enrichers)
-        ServiceRegistry.application.register(Configuration.self, instance: configuration)
-    }
-
-    static var currentConfiguration: Configuration {
-        ServiceRegistry.application.resolve(Configuration.self) ?? fallback
+    static var currentRecorder: LogRecorder {
+        ServiceRegistry.application.resolve(LogRecorder.self) ?? fallback
     }
 }

@@ -14,10 +14,10 @@ private extension TelemetryCategory {
     static let playback: Self = "playback"
 }
 
-private struct CallbackRecorder: LogRecording {
+private struct CallbackExporter: LogExporter {
     let onRecord: @Sendable (LogRecord) -> Void
 
-    func record(_ record: LogRecord) {
+    func export(_ record: LogRecord) {
         onRecord(record)
     }
 }
@@ -52,6 +52,13 @@ private struct TestRedactor: LogRedactor {
     }
 }
 
+private struct ConsoleProbe: CallSiteLogExporter {
+    let receive: @Sendable (LogRecord, LogCallSite?) -> Void
+
+    func export(_ record: LogRecord) { receive(record, nil) }
+    func export(_ record: LogRecord, callSite: LogCallSite) { receive(record, callSite) }
+}
+
 private struct CurrentSpanEnricher: LogEnricher {
     func process(_ record: LogRecord) -> LogRecord {
         var result = record
@@ -72,6 +79,71 @@ private struct SpanIDEnricher: LogEnricher {
 
 @Suite(.serialized)
 struct LoggerTests {
+
+    @Test func liveAndReplayedRecordsVisitEachDestinationOnceInOrder() throws {
+        let visits = LockedValue<[String]>([])
+        let capture = CaptureExporter()
+        let file = CallbackExporter { record in
+            capture.export(record)
+            visits.withLock { $0.append("file " + record.message) }
+        }
+        let console = ConsoleProbe { record, site in
+            if let site { #expect(site.location == record.location) }
+            visits.withLock { $0.append((site == nil ? "replay " : "live ") + record.message) }
+        }
+        let redactor = TestRedactor(suffix: "_masked")
+        let recorder = LogRecorder(redactors: [redactor], exporters: [console, file])
+        let logger = Logger(recorder: recorder)
+        logger.debug("A")
+        logger.info("B")
+        logger.warning("C")
+        logger.error("D")
+        logger.fault("E")
+        #expect(capture.records.map(\.level) == [.debug, .info, .warning, .error, .fault])
+        let first = try #require(capture.records.first)
+        recorder.record(first)
+        let live = ["A", "B", "C", "D", "E"].flatMap { ["live " + $0 + "_masked", "file " + $0 + "_masked"] }
+        #expect(visits.withLock { $0 } == live + ["replay A_masked_masked", "file A_masked_masked"])
+        #expect(redactor.calls.withLock { $0 } == 6)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OS_ACTIVITY_MODE"] != "disable"))
+    func defaultConsoleWritesTheRedactedMessageAndErrorPrivately() {
+        let record = LogRecord(
+            timestamp: .now,
+            level: .error,
+            category: "Console",
+            subsystem: "TelescopiumTests",
+            message: "Ready",
+            location: .init(fileID: "Player.swift", function: "play()", line: 63, column: 8),
+            error: ErrorInfo(typeName: "PlaybackError", message: "Timed out"),
+            metadata: [:],
+        )
+        let messages = LockedValue<[String?]>([])
+        let site = LogCallSite._macro(fileID: "Player.swift", function: "play()", line: 63, column: 8) { _, level, prefix, suffix in
+            #expect(level == .error)
+            #expect(prefix.isEmpty)
+            messages.withLock { $0.append(suffix) }
+        }
+        let recorder = LogRecorder(redactors: [TestRedactor(suffix: "_masked")])
+        recorder.record(level: .error, callSite: site) { record }
+        #expect(messages.withLock { $0 } == ["Ready_masked\nPlaybackError: Timed out"])
+    }
+
+    @Test func helperForwardsTheOriginalBusinessLocation() throws {
+        let capture = CaptureExporter()
+        let logger = Logger(recorder: LogRecorder(exporters: [capture]))
+        func helper(_ site: LogCallSite = #logSite()) {
+            logger.info("Ready", callSite: site)
+        }
+        let line = #line + 1
+        helper()
+        let location = try #require(capture.records.first?.location)
+        #expect(location.fileID == #fileID)
+        #expect(location.function == #function)
+        #expect(location.line == line)
+        #expect(location.column > 0)
+    }
 
     @Test("Typed and runtime string categories use the same logger normalization")
     func categoryNormalization() {
@@ -213,11 +285,11 @@ struct LoggerTests {
             }
         }
 
-        let previous = Log.currentConfiguration
-        defer { Log.register(recorder: previous.recorder, enrichers: previous.enrichers) }
+        let previous = Log.currentRecorder
+        defer { Log.register(recorder: previous) }
         let redactor = TestRedactor(suffix: "_redacted")
-        let recorder = LogRecorder(redactors: [redactor], exporters: [])
-        Log.register(recorder: recorder, enrichers: [ProbeEnricher()])
+        let recorder = LogRecorder(enrichers: [ProbeEnricher()], redactors: [redactor], exporters: [])
+        Log.register(recorder: recorder)
 
         var evaluations = 0
         func evaluated() -> Int {
@@ -323,8 +395,8 @@ struct LoggerTests {
 
     @Test("An existing logger follows registration and an explicitly bound logger keeps its recorder")
     func testRecorderBinding() {
-        let previous = Log.currentConfiguration
-        defer { Log.register(recorder: previous.recorder, enrichers: previous.enrichers) }
+        let previous = Log.currentRecorder
+        defer { Log.register(recorder: previous) }
 
         let playback = Logger(category: "Playback")
         let first = CaptureExporter()
@@ -348,12 +420,12 @@ struct LoggerTests {
 
     @Test("Registration during interpolation applies to the next log call")
     func registrationDuringEvaluation() {
-        let previous = Log.currentConfiguration
-        defer { Log.register(recorder: previous.recorder, enrichers: previous.enrichers) }
+        let previous = Log.currentRecorder
+        defer { Log.register(recorder: previous) }
 
         let first = CaptureExporter()
         let second = CaptureExporter()
-        Log.register(recorder: LogRecorder(exporters: [first]), enrichers: [CurrentSpanEnricher()])
+        Log.register(recorder: LogRecorder(enrichers: [CurrentSpanEnricher()], exporters: [first]))
         func replaceRecorder() -> String {
             Log.register(recorder: LogRecorder(minimumLevel: .info, exporters: [second]))
             return "Replaced"
@@ -374,8 +446,8 @@ struct LoggerTests {
 
     @Test("A replacement can record while a call to the previous recorder is still in progress")
     func testReplaceWhileRecording() throws {
-        let previous = Log.currentConfiguration
-        defer { Log.register(recorder: previous.recorder, enrichers: previous.enrichers) }
+        let previous = Log.currentRecorder
+        defer { Log.register(recorder: previous) }
 
         let first = CaptureExporter()
         let second = CaptureExporter()
@@ -384,14 +456,14 @@ struct LoggerTests {
         let finished = DispatchSemaphore(value: 0)
         let logger = Logger(category: "Playback")
         Log.register(
-            recorder: CallbackRecorder { record in
+            recorder: LogRecorder(exporters: [CallbackExporter { record in
                 entered.signal()
                 guard resume.wait(timeout: .now() + 5) == .success else {
                     Issue.record("The in-flight call blocked recorder replacement")
                     return
                 }
                 first.export(record)
-            },
+            }]),
         )
 
         Thread.detachNewThread {
@@ -411,50 +483,47 @@ struct LoggerTests {
         #expect(first.records.map(\.message) == ["In flight"])
     }
 
-    @Test("Both recorder bindings receive ordered enrichment from the logging scope before deferred export")
-    func enrichmentAtLogCall() throws {
-        let previous = Log.currentConfiguration
-        defer { Log.register(recorder: previous.recorder, enrichers: previous.enrichers) }
-
-        let appRecords = CaptureExporter()
-        let pending = LockedValue<[LogRecord]>([])
-        let appLogger = Logger(category: "Playback")
-        let fixedLogger = Logger(
-            category: "Playback",
-            recorder: CallbackRecorder { record in pending.withLock { $0.append(record) } },
-        )
-        let recorder = LogRecorder(exporters: [appRecords])
-        Log.register(recorder: recorder, enrichers: [CurrentSpanEnricher(), SpanIDEnricher()])
-
-        let parent = SpanContext.root()
-        let child = parent.child()
-        TraceScope.$current.withValue(parent) {
-            TraceScope.$current.withValue(child) {
-                fixedLogger.info("Child")
+    @Test func explicitAndAppRecordersOwnTheirContextAndReplayKeepsTheOriginal() throws {
+        struct UserEnricher: LogEnricher {
+            let user: LockedValue<String>
+            func process(_ record: LogRecord) -> LogRecord {
+                var output = record
+                output.metadata["user"] = .string(user.withLock { $0 })
+                return output
             }
-            appLogger.info("Parent")
         }
-        fixedLogger.info("Outside")
-        Log.register(recorder: recorder)
-        TraceScope.$current.withValue(parent) {
-            fixedLogger.info("After unregistering enrichers")
+        let previous = Log.currentRecorder
+        defer { Log.register(recorder: previous) }
+        let user = LockedValue("before")
+        let app = CaptureExporter()
+        let file = CaptureExporter()
+        let pipeline = LogRecorder(enrichers: [CurrentSpanEnricher(), SpanIDEnricher(), UserEnricher(user: user)], exporters: [file])
+        let fixed = Logger(recorder: pipeline)
+        let appLogger = Logger()
+        Log.register(recorder: LogRecorder(exporters: [app]))
+        func fields() -> [String: Any] {
+            user.withLock { $0 = "at enrichment" }
+            return [:]
         }
-
-        let records = pending.withLock { $0 }
-        #expect(records.map(\.traceParent) == [child.traceParent, nil, nil])
-        #expect(appRecords.records.map(\.traceParent) == [parent.traceParent])
-        #expect(appRecords.records.first?.metadata["span_id"] == .string(parent.traceParent.spanId.hexString))
-        let queued = try #require(records.first)
-        #expect(queued.metadata["span_id"] == .string(child.traceParent.spanId.hexString))
-        TraceScope.$current.withValue(parent) {
-            #expect(CurrentSpanEnricher().process(queued).traceParent == child.traceParent)
+        let child = SpanContext.root()
+        TraceScope.$current.withValue(child) {
+            fixed.info("Child", metadata: fields())
+            appLogger.info("Ordinary")
         }
-        let data = try JSONEncoder().encode(queued)
-        let decoded = try JSONDecoder().decode(LogRecord.self, from: data)
-        let output = CaptureExporter()
-        LogRecorder(redactors: [TestRedactor(suffix: "_masked")], exporters: [output]).record(decoded)
-        #expect(output.records.first?.traceParent == child.traceParent)
-        #expect(output.records.first?.message == "Child_masked")
+        let live = try #require(file.records.first)
+        #expect(live.traceParent == child.traceParent)
+        #expect(live.metadata["span_id"] == .string(child.traceParent.spanId.hexString))
+        #expect(live.metadata["user"] == .string("at enrichment"))
+        let ordinary = try #require(app.records.first)
+        #expect(ordinary.traceParent == nil)
+        #expect(ordinary.metadata.isEmpty)
+        let decoded = try JSONDecoder().decode(LogRecord.self, from: JSONEncoder().encode(live))
+        user.withLock { $0 = "at replay" }
+        TraceScope.$current.withValue(.root()) {
+            pipeline.record(decoded)
+            pipeline.record(ordinary)
+        }
+        #expect(file.records == [live, live, ordinary])
     }
 
     @Test("Enabled redactors run once per record in order, and exporters share the result")
@@ -472,13 +541,10 @@ struct LoggerTests {
         let logger = Logger(category: "   ", recorder: recorder)
         logger.info("First")
         enabled.withLock { $0 = true }
+        let line = #line + 1
         logger.fault(
             "Second",
             metadata: ["state": "playing"],
-            file: "Playback/Player.swift",
-            function: "play()",
-            line: 42,
-            column: 13,
         )
 
         let records = first.records
@@ -492,6 +558,6 @@ struct LoggerTests {
         #expect(fault.category == Logger.defaultCategory)
         #expect(fault.level == .fault)
         #expect(fault.metadata == ["state": "playing"])
-        #expect(fault.location == .init(fileID: "Playback/Player.swift", function: "play()", line: 42, column: 13))
+        #expect(fault.location.line == line)
     }
 }

@@ -10,7 +10,7 @@ import os
 import Telescopium
 
 /// An opt-in alternative to the default `OSLogExporter` for displaying a message or its trace parent in Console.
-public struct UnifiedLogExporter: LogExporter {
+public struct UnifiedLogExporter: CallSiteLogExporter {
     /// Controls the unified log privacy of `LogRecord.message`.
     public enum MessagePrivacy: Sendable {
         case `private`
@@ -22,16 +22,29 @@ public struct UnifiedLogExporter: LogExporter {
 
     /// By default the message is private and the trace header is omitted.
     /// Set `includeTraceParent` to display the record's W3C header publicly before the message when present.
-    /// Error details and source locations always use private interpolation.
+    /// Error details and replayed source locations use private interpolation.
     public init(messagePrivacy: MessagePrivacy = .private, includeTraceParent: Bool = false) {
         self.messagePrivacy = messagePrivacy
         self.includeTraceParent = includeTraceParent
     }
 
     public func export(_ record: LogRecord) {
+        export(record, from: nil)
+    }
+
+    public func export(_ record: LogRecord, callSite: LogCallSite) {
+        export(record, from: callSite)
+    }
+
+    private func export(_ record: LogRecord, from callSite: LogCallSite?) {
         let log = OSLog(subsystem: record.subsystem, category: record.category.rawValue)
-        guard let entry = entry(for: record, isEnabled: log.isEnabled(type:)) else { return }
-        entry.write(to: os.Logger(log), privacy: messagePrivacy)
+        guard let entry = entry(for: record, includeLocation: callSite == nil, isEnabled: log.isEnabled(type:)) else { return }
+        let logger = os.Logger(log)
+        if let callSite {
+            entry.write(to: logger, privacy: messagePrivacy, callSite: callSite)
+        } else {
+            entry.write(to: logger, privacy: messagePrivacy)
+        }
     }
 
     struct Entry {
@@ -39,6 +52,21 @@ public struct UnifiedLogExporter: LogExporter {
         let message: String
         let details: String
         let tracePrefix: String
+
+        fileprivate func write(to logger: os.Logger, privacy: MessagePrivacy, callSite: LogCallSite) {
+            switch privacy {
+            case .public:
+                let text = tracePrefix + message
+                if details.isEmpty {
+                    callSite.write(to: logger, level: level, public: text)
+                } else {
+                    callSite.write(to: logger, level: level, public: text + "\n", private: details)
+                }
+            case .private:
+                let text = details.isEmpty ? message : message + "\n" + details
+                callSite.write(to: logger, level: level, public: tracePrefix, private: text)
+            }
+        }
 
         fileprivate func write(to logger: os.Logger, privacy: MessagePrivacy) {
             switch privacy {
@@ -50,17 +78,17 @@ public struct UnifiedLogExporter: LogExporter {
         }
     }
 
-    func entry(for record: LogRecord, isEnabled: (OSLogType) -> Bool) -> Entry? {
+    func entry(for record: LogRecord, includeLocation: Bool = true, isEnabled: (OSLogType) -> Bool) -> Entry? {
         let level = record.level.osLogType
         guard isEnabled(level) else { return nil }
 
         let tracePrefix = traceParentPrefix(for: record)
-        let location = record.location
-        var details = ""
-        if let error = record.error {
-            details += "\(error.typeName): \(error.message)\n"
+        var details = record.error.map { "\($0.typeName): \($0.message)" } ?? ""
+        if includeLocation {
+            if !details.isEmpty { details += "\n" }
+            let location = record.location
+            details += "[\(location.fileID):\(location.line):\(location.column)] \(location.function)"
         }
-        details += "[\(location.fileID):\(location.line):\(location.column)] \(location.function)"
 
         return Entry(level: level, message: record.message, details: details, tracePrefix: tracePrefix)
     }
@@ -68,16 +96,5 @@ public struct UnifiedLogExporter: LogExporter {
     private func traceParentPrefix(for record: LogRecord) -> String {
         guard includeTraceParent, let parent = record.traceParent else { return "" }
         return "traceparent: \(parent.headerValue)\n"
-    }
-}
-
-private extension LogLevel {
-    var osLogType: OSLogType {
-        switch self {
-        case .debug: .debug
-        case .info: .info
-        case .warning, .error: .error
-        case .fault: .fault
-        }
     }
 }
