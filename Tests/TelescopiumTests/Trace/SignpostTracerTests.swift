@@ -19,10 +19,6 @@ struct SignpostTracerTests {
         let categories = LockedValue<[TelemetryCategory?]>([])
         let base = TelescopiumTracer()
 
-        func startSpan(_ name: String, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
-            base.startSpan(name, ofKind: kind, parent: parent)
-        }
-
         func startSpan(_ name: String, category: TelemetryCategory?, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
             categories.withLock { $0.append(category) }
             return base.startSpan(name, category: category, ofKind: kind, parent: parent)
@@ -41,7 +37,11 @@ struct SignpostTracerTests {
         let decorated = base.signposted(by: .disabled)
         let manual = decorated.startSpan("Manual", category: "\nplayback", ofKind: .internal, parent: nil)
         decorated.endSpan(manual, throwing: nil)
-        #expect(base.categories.withLock { $0 } == ["playback", .default, "playback"])
+        let defaultSpan = base.startSpan("Default", ofKind: .internal, parent: nil)
+        base.endSpan(defaultSpan, throwing: nil)
+        let uncategorized = base.startSpan("Uncategorized", category: nil, ofKind: .internal, parent: nil)
+        base.endSpan(uncategorized, throwing: nil)
+        #expect(base.categories.withLock { $0 } == ["playback", .default, "playback", .default, nil])
     }
 
     @Test(arguments: [OSSignposter.disabled, OSSignposter(subsystem: "TelescopiumTests", category: .pointsOfInterest)])

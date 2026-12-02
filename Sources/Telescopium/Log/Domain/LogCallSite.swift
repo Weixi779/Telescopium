@@ -13,25 +13,19 @@ import os
 
 /// The original source position and the native OSLog instruction for a live log call.
 public struct LogCallSite: Sendable {
-    private let fileID: StaticString
-    private let function: StaticString
-    private let line: Int
-    private let column: Int
+    public let location: LogSourceLocation
     private let writeLog: @Sendable (os.Logger, OSLogType, String, String?) -> Void
 
     /// Constructs the site emitted by `#logSite()` in a client module.
     public static func _macro(
-        fileID: StaticString,
-        function: StaticString,
+        fileID: String,
+        function: String,
         line: Int,
         column: Int,
         write: @escaping @Sendable (_ logger: os.Logger, _ level: OSLogType, _ publicPrefix: String, _ privateSuffix: String?) -> Void,
     ) -> Self {
-        Self(fileID: fileID, function: function, line: line, column: column, writeLog: write)
-    }
-
-    public var location: LogSourceLocation {
-        LogSourceLocation(fileID: String(describing: fileID), function: String(describing: function), line: line, column: column)
+        let location = LogSourceLocation(fileID: fileID, function: function, line: line, column: column)
+        return Self(location: location, writeLog: write)
     }
 
     public func write(to logger: os.Logger, level: OSLogType, public text: String) {

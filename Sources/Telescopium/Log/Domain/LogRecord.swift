@@ -16,7 +16,7 @@ public struct LogRecord: Sendable, Equatable, Codable {
     public let subsystem: String
     public var message: String
     public let location: LogSourceLocation
-    public let error: ErrorInfo?
+    public var error: ErrorInfo?
     public var metadata: Metadata
     /// Identifies the span associated with this record at the logging call site.
     public var traceParent: TraceParent?
