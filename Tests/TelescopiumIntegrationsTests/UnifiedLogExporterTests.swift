@@ -58,8 +58,8 @@ struct UnifiedLogExporterTests {
     }
 }
 
-// These checks read entries persisted by the system. Formatting and level tests above also run with logging disabled.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["OS_ACTIVITY_MODE"] != "disable", "Requires system logging"))
+// Concurrent OSLogStore queries can return duplicate entries from the current process.
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["OS_ACTIVITY_MODE"] != "disable", "Requires system logging"))
 struct UnifiedLogStoreTests {
     @Test(arguments: [UnifiedLogExporter.MessagePrivacy.private, .public], [false, true])
     func writesMessageAndHeaderWithIndependentPrivacy(_ privacy: UnifiedLogExporter.MessagePrivacy, _ includeTraceParent: Bool) throws {
@@ -72,6 +72,33 @@ struct UnifiedLogStoreTests {
         var expected = [privacy == .public ? "Buffering" : "<private>", "<private>"]
         if includeTraceParent { expected.insert("traceparent: \(parent.headerValue)", at: 0) }
         try Self.expectOutput(expected, category: record.category, since: record.timestamp, subsystem: record.subsystem)
+    }
+
+    @Test(arguments: [UnifiedLogExporter.MessagePrivacy.public, .private], [true, false])
+    func liveWritesOneEntryWithOnlyTheRequestedPrivateData(_ privacy: UnifiedLogExporter.MessagePrivacy, hasError: Bool) throws {
+        let parent = TraceParent.random()
+        let error = hasError ? ErrorInfo(typeName: "Retry", message: "Secret") : nil
+        let record = playbackRecord(error: error, parent: parent)
+        let exporter = UnifiedLogExporter(messagePrivacy: privacy, includeTraceParent: true)
+        exporter.export(record, callSite: #logSite())
+        var lines = ["traceparent: \(parent.headerValue)", privacy == .public ? "Buffering" : "<private>"]
+        if privacy == .public, hasError { lines.append("<private>") }
+        try Self.expectOutput(lines, category: record.category, since: record.timestamp, subsystem: record.subsystem)
+    }
+
+    @Test func livePublicMessageWithoutDetailsContainsOnlyTheBody() throws {
+        let record = playbackRecord(parent: .random())
+        UnifiedLogExporter(messagePrivacy: .public).export(record, callSite: #logSite())
+        try Self.expectOutput([record.message], category: record.category, since: record.timestamp, subsystem: record.subsystem)
+    }
+
+    @Test(arguments: ["Ready", ""])
+    func publicTextWithEmptyPrivateSuffixHasNoPrivacyMarker(_ prefix: String) throws {
+        let record = playbackRecord()
+        let site = #logSite()
+        let logger = os.Logger(subsystem: record.subsystem, category: record.category.rawValue)
+        site.write(to: logger, level: .error, public: prefix, private: "")
+        try Self.expectOutput([prefix], category: record.category, since: record.timestamp, subsystem: record.subsystem)
     }
 
     @Test func longPublicMessageKeepsTheCompleteTraceParentOnTheFirstLine() throws {
@@ -104,7 +131,7 @@ struct UnifiedLogStoreTests {
             let category = TelemetryCategory(rawValue: UUID().uuidString)
             let logger = Telescopium.Logger(category: category)
             let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: true)
-            Log.register(recorder: LogRecorder(exporters: [console]), enrichers: [.traceParent])
+            Log.register(recorder: LogRecorder(enrichers: [.traceParent], exporters: [console]))
 
             let start = Date.now
             let parent = TelescopiumTracer().withSpan("Play") { span in
@@ -112,7 +139,7 @@ struct UnifiedLogStoreTests {
                 return span.context.traceParent
             }
             try UnifiedLogStoreTests.expectOutput(
-                ["traceparent: \(parent.headerValue)", "Buffering", "<private>"],
+                ["traceparent: \(parent.headerValue)", "Buffering"],
                 category: category,
                 since: start,
                 subsystem: Bundle.main.bundleIdentifier ?? "app",

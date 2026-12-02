@@ -8,7 +8,7 @@
 
 `Logger(category:)` 同时接受 `String` 和日志、追踪共用的 `TelemetryCategory`。业务可以把 `static let playback: TelemetryCategory = "playback"` 放在已有的业务类型上，也可以放在 `TelemetryCategory` 的 extension 里。新日志、span 和采样规则都会去掉分类的首尾空白，全空白使用 `Default`。已存记录在解码和重新编码时保留分类原文。
 
-`Logger.defaultCategory` 和 `LogRecord.category` 都是 `TelemetryCategory`，可直接用 `record.category == Logger.defaultCategory` 比较。从 0.1.0 迁移时，将这两个值交给字符串 API 的地方改取 `.rawValue`。原有的 `Logger(category:)` 调用仍然有效，持久化记录的分类仍编码为单个字符串，旧记录可直接解码。
+`Logger.defaultCategory` 和 `LogRecord.category` 都是 `TelemetryCategory`，可直接用 `record.category == Logger.defaultCategory` 比较。从 0.1.0 或 0.2.0 迁移时，将这两个值交给字符串 API 的地方改取 `.rawValue`。原有的 `Logger(category:)` 调用仍然有效，持久化记录的分类仍编码为单个字符串，旧记录可直接解码。
 
 ```swift
 import Telescopium
@@ -48,7 +48,7 @@ Logger 在初始化和单次调用时都接受 `[String: Any]`。在交给 enric
 
 App 可以在启动时配置最低级别，例如 `Log.register(recorder: LogRecorder(minimumLevel: .info))`。由这个 recorder 接收的 `debug` 调用会提前返回，消息插值和本次 metadata 表达式都会跳过。级别通过时，这两个表达式各自在调用线程上同步求值一次。业务必须执行的操作应放在日志表达式外。涉及 `try` 或 `await` 的参数先行计算，再将结果传入 logger。
 
-内置 recorder 的最低级别默认为 `.debug`。出口列表为空时，它会拒绝所有级别。自定义 recorder 默认接受全部级别，也可以实现 `isEnabled(for:)` 来决定接收哪些级别。Apple 统一日志是否启用由末端的 `OSLogExporter` 单独检查。
+内置 recorder 的最低级别默认为 `.debug`。出口列表为空时，它会拒绝所有级别。Apple 统一日志是否启用由末端的 `OSLogExporter` 单独检查。
 
 ## 在打日志时关联当前 span
 
@@ -58,7 +58,7 @@ App 可以在启动时配置最低级别，例如 `Log.register(recorder: LogRec
 import Telescopium
 import TelescopiumIntegrations
 
-Log.register(recorder: LogRecorder(), enrichers: [.traceParent])
+Log.register(recorder: LogRecorder(enrichers: [.traceParent]))
 ```
 
 `withSpan` 里面发出的日志会保留这个 span 的 `TraceParent`，延后读取记录也能拿到同一个值。在 span 外打日志会保留记录已有的 parent，通常是 `nil`。即使使用只传播上下文的默认 tracer，这个关联也成立。结构化 exporter 可以直接从记录读取两个 ID。
@@ -87,10 +87,10 @@ struct CorrelationExporter: LogExporter {
 
 Log.register(
     recorder: LogRecorder(
+        enrichers: [.traceParent],
         redactors: [RemoveToken()],
         exporters: [OSLogExporter(), CorrelationExporter()]
-    ),
-    enrichers: [.traceParent]
+    )
 )
 
 withSpan("Refresh queue") { _ in
@@ -98,13 +98,13 @@ withSpan("Refresh queue") { _ in
 }
 ```
 
-每次调用 `Log.register` 都会一起替换 recorder 和有序的 enricher 列表。一条日志依次经历以下步骤。
+每条日志只选一次 recorder。显式传给 Logger 的 recorder 独立拥有最低级别、enrichers、redactors 和出口。其他 logger 在每次调用开始时取当前的 App recorder。期间替换配置，从下一条调用生效。
 
-1. Logger 为本次调用读取一次 App 配置，询问显式绑定的 recorder 是否接收该级别。没有显式绑定时，询问当前 App recorder。
-2. 级别通过后，logger 创建记录，在调用线程上按顺序运行这次读取的 enrichers，并将结果交给先前选定的 recorder。
-3. 内置的 `LogRecorder` 按顺序运行启用的 redactor。策略有 `.always`、`.never` 和每次处理记录时求值的 `.when { … }`。随后各 exporter 按配置顺序同步收到同一份最终记录。不同日志调用可以并发执行。
+1. Recorder 先检查级别和出口列表。接收时才对正文和本次 metadata 各求值一次。
+2. Enrichers 在调用线程上依次运行。App 可在此将当前用户写入 metadata，或通过 trace enricher 取得当时的 span。
+3. 按序运行启用的 redactors 一次，再按注册顺序同步向每个目的地投递同一份结果。
 
-要添加一个目的地，实现 `LogExporter` 即可。要接管整个记录过程，包括脱敏和交付策略，可以实现 `LogRecording`。Enricher 和 redactor 共用公开的 `LogRecordProcessor.process(_:)`，宿主也可以组装自己的处理链。注册 `LogRecorder(exporters: [])` 可以关闭 App 默认 recorder 的输出。
+回放已有记录时调用 `record(_:)`。Recorder 使用本次配置的级别过滤和脱敏策略，然后调用出口的纯记录入口。回放沿用已保存的用户、trace 和源码位置。Enrichers 只参与实时记录。
 
 ## Apple 统一日志
 
@@ -115,14 +115,42 @@ withSpan("Refresh queue") { _ in
 | `warning`、`error` | `.error` |
 | `fault` | `.fault` |
 
-`Logger()` 默认使用主库的 `OSLogExporter`。它先检查映射后的级别是否启用，再将正文、可选的错误详情和调用位置格式化为 private 文本。结构化 exporter 还可以读取记录的 metadata 和 trace ID。在 Debug 和 Release 构建中，通过过滤的记录都会保留原始级别。统一日志的可见性和保留策略由系统配置决定。
+`Logger()` 默认使用主库的 `OSLogExporter`。它先检查映射后的级别是否启用，再将正文和可选的错误详情作为 private 文本写入。回放时也会附上已保存的源码位置。结构化 exporter 还可以读取记录的 metadata 和 trace ID。在 Debug 和 Release 构建中，通过过滤的记录都会保留原始级别。统一日志的可见性和保留策略由系统配置决定。
 
-要在 Console 中显示正文或 trace parent，在 App 启动时注册 `TelescopiumIntegrations` 的 `UnifiedLogExporter`。默认配置下正文为 private，省略 trace header。两个选项可以独立设置。`messagePrivacy: .public` 公开正文。开启 `includeTraceParent` 后，带有 trace parent 的记录会在首行公开输出 W3C header，长正文被系统截断时仍可按 header 关联。错误详情和源码位置始终使用 private 插值。
+要在 Console 中显示正文或 trace parent，在 App 启动时注册 `TelescopiumIntegrations` 的 `UnifiedLogExporter`。默认配置下正文为 private，省略 trace header。两个选项可以独立设置。`messagePrivacy: .public` 公开正文。开启 `includeTraceParent` 后，带有 trace parent 的记录会在首行公开输出 W3C header，长正文被系统截断时仍可按 header 关联。错误详情和回放时的源码位置使用 private 插值。
 
 ```swift
 import Telescopium
 import TelescopiumIntegrations
 
 let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: true)
-Log.register(recorder: LogRecorder(exporters: [console]), enrichers: [.traceParent])
+Log.register(recorder: LogRecorder(enrichers: [.traceParent], exporters: [console]))
 ```
+
+### Xcode 源码跳转与迁移
+
+业务模块只需 import `Telescopium`，继续写 `logger.debug("parser -> buffer ready")`。默认实参 `#logSite()` 捕获调用处的文件、函数、行列，并在该处生成原生 OSLog 写入指令。实时日志可以直接从 Xcode 控制台跳回这一行。封装 helper 时，在公开入口捕获并原样透传现场。
+
+```swift
+func playbackDebug(_ message: @autoclosure () -> String, callSite: LogCallSite = #logSite()) {
+    playback.debug(message(), callSite: callSite)
+}
+```
+
+保留调试信息的 Release 构建会在 dSYM 中记录业务源码路径。需要替换构建机路径时，给实际写日志的 target 添加 Swift 编译参数 `-file-prefix-map /absolute/build/root=/src`。
+
+- 主 product 构建日志宏时使用 SwiftSyntax。用过实验性 `CallerLocation` trait 的项目需要从 package 依赖中移除它。
+- 将 helper 的 `file:`、`function:`、`line:`、`column:` 参数改为 `callSite:`。用过实验性 writer 的 helper 也改为转发调用现场。持久化或排队时保存 `record.location`。
+- 原有 `LogRecording` 实现迁移到具体的 `LogRecorder`。把 enrichers 移到初始化参数中，用 `Log.register(recorder:)` 注册完整实例。
+- 文件与上传出口实现 `LogExporter.export(_:)`。自定义控制台实现 `CallSiteLogExporter`，在 `export(_:callSite:)` 处理实时日志。根据脱敏后的记录选好 OSLog logger、level 和 privacy，每条调用一次写入方法。下面三种写法对应不同的隐私要求。
+
+```swift
+// Public text
+callSite.write(to: logger, level: level, public: record.message)
+// Private text
+callSite.write(to: logger, level: level, private: record.message)
+// Public header followed by private text
+callSite.write(to: logger, level: level, public: header, private: record.message)
+```
+
+每个重载都要求显式传入正文。private 后段为空时只写 public 前段。如果传入的文本全为空，仍会写一条空日志。

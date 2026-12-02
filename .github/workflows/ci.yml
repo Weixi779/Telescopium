@@ -50,7 +50,7 @@ jobs:
             local sdk_path
             sdk_path=$(xcrun --sdk "$1" --show-sdk-path)
             swift build -c release --target TelescopiumIntegrations \
-              --sdk "$sdk_path" --triple "$2" --scratch-path "$RUNNER_TEMP/build/$2"
+              --sdk "$sdk_path" --triple "$2"
           }
 
           build_for_device iphoneos arm64-apple-ios16.0

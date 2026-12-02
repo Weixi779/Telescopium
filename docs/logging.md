@@ -8,7 +8,7 @@ A feature owns its `Logger`. The app chooses how its records are processed and w
 
 `Logger(category:)` accepts both a `String` and a `TelemetryCategory` shared with tracing. A module can declare `static let playback: TelemetryCategory = "playback"` on its own type or in an extension of `TelemetryCategory`. New log records, spans, and sampling rules trim surrounding whitespace and use `Default` for a blank category. Decoding and re-encoding a stored record preserves its original spelling.
 
-`Logger.defaultCategory` and `LogRecord.category` both have type `TelemetryCategory`. Compare them directly with `record.category == Logger.defaultCategory`. When migrating from 0.1.0, use `.rawValue` wherever either value is passed to a string API. Existing `Logger(category:)` calls still work. The category encodes as a single string and earlier records decode directly.
+`Logger.defaultCategory` and `LogRecord.category` both have type `TelemetryCategory`. Compare them directly with `record.category == Logger.defaultCategory`. When migrating from 0.1.0 or 0.2.0, use `.rawValue` wherever either value is passed to a string API. Existing `Logger(category:)` calls still work. The category encodes as a single string and earlier records decode directly.
 
 ```swift
 import Telescopium
@@ -48,7 +48,7 @@ Conversion skips unsupported values, including `Decimal`, integers outside the `
 
 Set the recorder's threshold at app startup, for example `Log.register(recorder: LogRecorder(minimumLevel: .info))`. A `debug` call routed to this recorder returns before evaluating its message or per-call metadata. Interpolation and metadata expressions run once, synchronously on the caller, when the level is accepted. Keep required side effects outside those expressions. Compute a throwing or asynchronous argument before passing its value to the logger.
 
-The built-in minimum is `.debug`. A recorder with an empty exporter list declines every level. Custom recorders can implement `isEnabled(for:)` to choose their levels and accept all levels by default. Apple's unified log configuration is checked separately by `OSLogExporter`.
+The built-in minimum is `.debug`. A recorder with an empty exporter list declines every level. Apple's unified log configuration is checked separately by `OSLogExporter`.
 
 ## Correlate logs with the current span
 
@@ -58,7 +58,7 @@ Add the optional `TelescopiumIntegrations` product to the target that configures
 import Telescopium
 import TelescopiumIntegrations
 
-Log.register(recorder: LogRecorder(), enrichers: [.traceParent])
+Log.register(recorder: LogRecorder(enrichers: [.traceParent]))
 ```
 
 A log inside `withSpan` now carries that span's `TraceParent` even if the exporter reads the record later. A log outside a span keeps its existing parent, which is normally `nil`. This also works with the default context-only tracer. A structured exporter can read the IDs from the record.
@@ -87,10 +87,10 @@ struct CorrelationExporter: LogExporter {
 
 Log.register(
     recorder: LogRecorder(
+        enrichers: [.traceParent],
         redactors: [RemoveToken()],
         exporters: [OSLogExporter(), CorrelationExporter()]
-    ),
-    enrichers: [.traceParent]
+    )
 )
 
 withSpan("Refresh queue") { _ in
@@ -98,13 +98,13 @@ withSpan("Refresh queue") { _ in
 }
 ```
 
-Each `Log.register` call replaces the recorder and the ordered list of enrichers together. Each log call follows these steps.
+Each log call selects one recorder. A logger initialized with an explicit recorder uses its own threshold, enrichers, redactors and destinations. Other loggers pick up the current app recorder at the start of each call.
 
-1. The logger reads the app configuration once. It asks its explicitly bound recorder, or the current app recorder, whether it accepts the level.
-2. For an accepted level, the logger builds the record, runs the captured enrichers in order on the caller's thread, and sends the resulting value to the selected recorder.
-3. The built-in `LogRecorder` applies enabled redactors in order. A policy can be `.always`, `.never`, or `.when { … }`, evaluated for the record. Each exporter then receives the same final value synchronously, in configuration order. Different log calls can overlap.
+1. The recorder checks the level and destination list before evaluating the message and per-call metadata. An accepted call evaluates each expression once.
+2. Its enrichers run in order on the calling thread. An app can capture its current user into metadata here, and the optional trace enricher can capture the active span.
+3. Enabled redactors run once, in order. Each registered destination then receives the same resulting record synchronously, in registration order.
 
-Implement `LogExporter` to add a destination. Implement `LogRecording` if the app needs to own the whole recording step, including its redaction and delivery policy. Both enrichment and redaction use the public `LogRecordProcessor.process(_:)` contract, so a host can also compose its own chain. To silence the app's default destination, register `LogRecorder(exporters: [])`.
+Use `record(_:)` to replay an existing record. The recorder applies its level filter and current redaction policies, then calls the record-only exporter methods. Replay retains the saved user metadata, trace and source location. Enrichers run only on live calls.
 
 ## Apple unified logging
 
@@ -115,14 +115,42 @@ Implement `LogExporter` to add a destination. Implement `LogRecording` if the ap
 | `warning`, `error` | `.error` |
 | `fault` | `.fault` |
 
-`Logger()` uses the main library's `OSLogExporter` by default. It checks whether the mapped level is enabled before formatting the message, optional error details, and source location as private text. Structured exporters can also read the record's metadata and trace ID. Accepted records retain their original level in both Debug and Release. System configuration controls unified log visibility and retention.
+`Logger()` uses the main library's `OSLogExporter` by default. It checks whether the mapped level is enabled before writing the message and optional error as private text. During replay it also includes the stored source location. Structured exporters can also read the record's metadata and trace ID. Accepted records retain their original level in both Debug and Release. System configuration controls unified log visibility and retention.
 
-To display the message or its trace parent in Console, register `UnifiedLogExporter` from `TelescopiumIntegrations` at app startup. By default the message is private and the trace header is omitted. You can enable either option independently. `messagePrivacy: .public` makes the message public. `includeTraceParent: true` writes the record’s W3C header on the first line when present, so a long message can be truncated without losing the public header. Error details and source locations always use private interpolation.
+To display the message or its trace parent in Console, register `UnifiedLogExporter` from `TelescopiumIntegrations` at app startup. By default the message is private and the trace header is omitted. You can enable either option independently. `messagePrivacy: .public` makes the message public. `includeTraceParent: true` writes the record’s W3C header on the first line when present, so a long message can be truncated without losing the public header. Error details and replayed source locations use private interpolation.
 
 ```swift
 import Telescopium
 import TelescopiumIntegrations
 
 let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: true)
-Log.register(recorder: LogRecorder(exporters: [console]), enrichers: [.traceParent])
+Log.register(recorder: LogRecorder(enrichers: [.traceParent], exporters: [console]))
 ```
+
+### Xcode source navigation and migration
+
+Business modules import `Telescopium` and call `logger.debug("parser -> buffer ready")`. The default `#logSite()` captures the file, function, line and column and emits the native logging instruction in the caller. Xcode can open that line from a live console entry. Forward the site explicitly when defining a helper.
+
+```swift
+func playbackDebug(_ message: @autoclosure () -> String, callSite: LogCallSite = #logSite()) {
+    playback.debug(message(), callSite: callSite)
+}
+```
+
+Release builds with debug information record the caller’s source path in the dSYM. To replace a build-machine path, pass `-file-prefix-map /absolute/build/root=/src` to the Swift compiler for the targets that make the log calls.
+
+- The main product builds the logging macro with SwiftSyntax. If you adopted the experimental `CallerLocation` trait, remove it from your package dependencies.
+- Replace helper parameters `file:`, `function:`, `line:`, `column:` with `callSite:`. If you adopted the experimental writer, forward the call site in its place. Store or encode `record.location` for later delivery.
+- Replace custom `LogRecording` implementations by configuring a concrete `LogRecorder`. Move enrichers into its initializer and register the complete instance with `Log.register(recorder:)`.
+- File and upload destinations implement `LogExporter.export(_:)`. A console implements `CallSiteLogExporter` and also handles live delivery in `export(_:callSite:)`. Inside that method, use the final redacted record to choose the OSLog logger, level and privacy, then write once. The following examples show the three privacy arrangements.
+
+```swift
+// Public text
+callSite.write(to: logger, level: level, public: record.message)
+// Private text
+callSite.write(to: logger, level: level, private: record.message)
+// Public header followed by private text
+callSite.write(to: logger, level: level, public: header, private: record.message)
+```
+
+Each overload requires text. An empty private suffix writes only the public prefix. If all supplied text is empty, the call still emits one empty entry.
