@@ -1,6 +1,6 @@
 # Logging
 
-[Documentation](../README.md#documentation) · [简体中文](logging_CN.md)
+[Documentation](README.md) · [简体中文](../zh-Hans/logging.md)
 
 A feature owns its `Logger`. The app chooses how its records are processed and where they go. With the default configuration a single call reaches Apple's unified log.
 
@@ -8,7 +8,7 @@ A feature owns its `Logger`. The app chooses how its records are processed and w
 
 `Logger(category:)` accepts both a `String` and a `TelemetryCategory` shared with tracing. A module can declare `static let playback: TelemetryCategory = "playback"` on its own type or in an extension of `TelemetryCategory`. New log records, spans, and sampling rules trim surrounding whitespace and use `Default` for a blank category. Decoding and re-encoding a stored record preserves its original spelling.
 
-`Logger.defaultCategory` and `LogRecord.category` both have type `TelemetryCategory`. Compare them directly with `record.category == Logger.defaultCategory`. When migrating from 0.1.0 or 0.2.0, use `.rawValue` wherever either value is passed to a string API. Existing `Logger(category:)` calls still work. The category encodes as a single string and earlier records decode directly.
+`Logger.defaultCategory` and `LogRecord.category` both have type `TelemetryCategory`. Compare them directly with `record.category == Logger.defaultCategory`. Use `record.category.rawValue` when passing the category to a string API.
 
 ```swift
 import Telescopium
@@ -42,11 +42,13 @@ A logger accepts `[String: Any]` at initialization and at the call site. It conv
 
 Conversion skips unsupported values, including `Decimal`, integers outside the `Int64` range, and cyclic references in Foundation containers. Arrays retain the relative order of the remaining elements. Debug builds log the path of a skipped value. For explicit conversion use `Metadata(converting:)` for a dictionary or `MetadataValue(converting:)` for a single value.
 
-`LogRecord` is `Equatable` and `Codable`. Each encoded metadata node carries a type tag. For example, an integer encodes as `{"int":2}` and bytes as a Base64 string under the `bytes` tag. This lets a decoder recover the original type at any nesting depth. An exporter that needs a backend's JSON layout can map the cases to that layout.
+`LogRecord` is `Equatable` and `Codable`. Each encoded metadata node contains exactly one recognized type tag. Decoding rejects unknown or additional keys. For example, an integer encodes as `{"int":2}` and bytes as a Base64 string under the `bytes` tag. This lets a decoder recover the original type at any nesting depth. An exporter that needs a backend's JSON layout can map the cases to that layout.
 
 ## Filter before building a record
 
 Set the recorder's threshold at app startup, for example `Log.register(recorder: LogRecorder(minimumLevel: .info))`. A `debug` call routed to this recorder returns before evaluating its message or per-call metadata. Interpolation and metadata expressions run once, synchronously on the caller, when the level is accepted. Keep required side effects outside those expressions. Compute a throwing or asynchronous argument before passing its value to the logger.
+
+The `error:` argument is eager. In `error: makeError()`, Swift calls the function before entering the logger. Filtering skips the subsequent `ErrorInfo` snapshot, including the error description lookup.
 
 The built-in minimum is `.debug`. A recorder with an empty exporter list declines every level. Apple's unified log configuration is checked separately by `OSLogExporter`.
 
@@ -61,9 +63,11 @@ import TelescopiumIntegrations
 Log.register(recorder: LogRecorder(enrichers: [.traceParent]))
 ```
 
-A log inside `withSpan` now carries that span's `TraceParent` even if the exporter reads the record later. A log outside a span keeps its existing parent, which is normally `nil`. This also works with the default context-only tracer. A structured exporter can read the IDs from the record.
+A log inside `withSpan` carries that span's `TraceParent` even if the exporter reads the record later. A log outside a span keeps its existing parent, which is normally `nil`. This also works with the default context-only tracer. A structured exporter can read the IDs from the record.
 
 ## Redact and export
+
+A redactor can copy the incoming record and change its message, metadata or attached error. To omit error details, set `output.error = nil` on the copy. This preserves the recorded location, category and timestamp.
 
 This app removes the top-level `token` field once, then sends the resulting record to two destinations. The console exporter prints only the category, severity, and trace ID.
 
@@ -127,9 +131,9 @@ let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: tr
 Log.register(recorder: LogRecorder(enrichers: [.traceParent], exporters: [console]))
 ```
 
-### Xcode source navigation and migration
+### Xcode source navigation
 
-Business modules import `Telescopium` and call `logger.debug("parser -> buffer ready")`. The default `#logSite()` captures the file, function, line and column and emits the native logging instruction in the caller. Xcode can open that line from a live console entry. Forward the site explicitly when defining a helper.
+Business modules import `Telescopium` and call `logger.debug("parser -> buffer ready")`. The default `#logSite()` captures the file, function, line and column and emits the native logging instruction in the caller. In Debug builds Xcode can open that line from a live console entry. Forward the site explicitly when defining a helper.
 
 ```swift
 func playbackDebug(_ message: @autoclosure () -> String, callSite: LogCallSite = #logSite()) {
@@ -137,12 +141,9 @@ func playbackDebug(_ message: @autoclosure () -> String, callSite: LogCallSite =
 }
 ```
 
-Release builds with debug information record the caller’s source path in the dSYM. To replace a build-machine path, pass `-file-prefix-map /absolute/build/root=/src` to the Swift compiler for the targets that make the log calls.
+Optimization can merge native writes, and the Release console can report line zero or a macro-generated file. The record still carries the original file, function, line and column. Release builds with debug information record the caller’s source path in the dSYM. To replace a build-machine path, pass `-file-prefix-map /absolute/build/root=/src` to the Swift compiler for the targets that make the log calls.
 
-- The main product builds the logging macro with SwiftSyntax. If you adopted the experimental `CallerLocation` trait, remove it from your package dependencies.
-- Replace helper parameters `file:`, `function:`, `line:`, `column:` with `callSite:`. If you adopted the experimental writer, forward the call site in its place. Store or encode `record.location` for later delivery.
-- Replace custom `LogRecording` implementations by configuring a concrete `LogRecorder`. Move enrichers into its initializer and register the complete instance with `Log.register(recorder:)`.
-- File and upload destinations implement `LogExporter.export(_:)`. A console implements `CallSiteLogExporter` and also handles live delivery in `export(_:callSite:)`. Inside that method, use the final redacted record to choose the OSLog logger, level and privacy, then write once. The following examples show the three privacy arrangements.
+File and upload destinations implement `LogExporter.export(_:)`. A console implements `CallSiteLogExporter` and also handles live delivery in `export(_:callSite:)`. Inside that method, use the final redacted record to choose the OSLog logger, level and privacy, then write once. The following examples show the three privacy arrangements.
 
 ```swift
 // Public text
@@ -154,3 +155,19 @@ callSite.write(to: logger, level: level, public: header, private: record.message
 ```
 
 Each overload requires text. An empty private suffix writes only the public prefix. If all supplied text is empty, the call still emits one empty entry.
+
+## Playback session metadata
+
+Create the logger when playback starts. Capture that logger in callbacks belonging to the session. Even if a callback from session A arrives after session B starts, it still logs A's ID. Each unbound logger follows the current app recorder.
+
+<!-- swift-example -->
+```swift
+import Telescopium
+
+func bufferCallback(sessionID: String) -> @Sendable () -> Void {
+    let log = Logger(category: "Playback", metadata: ["playback.session_id": sessionID])
+    return { log.debug("buffer ready") }
+}
+```
+
+A structured exporter receives the session ID in metadata. The app's console exporter chooses which fields to display and their privacy. A span is useful for tracking a timed operation or propagating a trace across requests. The optional `.traceParent` enricher copies the active span's identity. Business fields such as the session ID belong in logger metadata when they should survive across callbacks.
