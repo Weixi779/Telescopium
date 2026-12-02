@@ -8,23 +8,24 @@
 
 English | [简体中文](README_CN.md)
 
-Structured logging and scoped tracing for Swift apps on Apple platforms. The package ships one library with zero third-party dependencies.
+Structured logging, scoped tracing, and metrics for Swift apps on Apple platforms. The package ships one library with zero third-party dependencies.
 
 - Log to Apple's unified log by default, or forward structured records to an app-owned exporter.
 - Trace synchronous and asynchronous work with `withSpan`, including nested requests and operations that throw.
 - Record span intervals in Instruments with an `OSSignposter` configured by the app.
+- Count occurrences and report typed gauge readings to an app-owned metric recorder.
 
 ## Installation
 
 Requires Swift tools 6.2 or later (Xcode 26+) and iOS 16+, macOS 13+, tvOS 16+, or watchOS 9+.
 
-To use the 0.1.0 release once tagged, add the repository in Xcode under **Package Dependencies**. In a SwiftPM manifest, use the following package dependency.
+Add the repository in Xcode under **Package Dependencies**. In a SwiftPM manifest, use the following package dependency.
 
 ```swift
-.package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.1.0")
+.package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.2.0")
 ```
 
-To use a local checkout before the tag is available, use `.package(path: "../Telescopium")`. Both forms use the same target dependency.
+For a local checkout, use `.package(path: "../Telescopium")`. Both forms use the same target dependency.
 
 ```swift
 .product(name: "Telescopium", package: "Telescopium")
@@ -58,6 +59,33 @@ try withSpan("Decode chapters") { _ in
 The log goes to Apple's unified log. In Console, enable Info messages and filter by category `Playback`. The default exporter marks the text as private, so visibility depends on the system logging configuration. When the operation ends, the span exporter prints `Decode chapters` and its elapsed duration to standard output.
 
 To attach the active span ID to each log record, register the app enricher from the [log correlation example](docs/logging.md#correlate-logs-with-the-current-span).
+
+## Metrics
+
+Register one recorder at app startup. A counter or gauge can be created before registration. Each measurement uses the current recorder unless the instrument was initialized with its own. Measurements made before either recorder is available are discarded.
+
+```swift
+import Telescopium
+
+struct ConsoleMetrics: MetricRecording {
+    func record(_ record: MetricRecord) { print(record.name, record.value, record.unit ?? "") }
+}
+
+struct BufferSeconds: UnitMetricValue {
+    static let unit = "s"
+    let seconds: Double
+    var metricNumber: MetricNumber { .double(seconds) }
+}
+
+let retries = Counter("retries", category: "Playback")
+let buffer = Gauge<BufferSeconds>("buffer", category: "Playback")
+Metric.register(recorder: ConsoleMetrics())
+
+retries.increment(metadata: ["reason": "timeout"])
+buffer.record(BufferSeconds(seconds: 2.5))
+```
+
+The recorder receives `.counterIncrement(.one)` and `.gauge(.double(2.5))`. The increment's `rawValue` is an `Int64` of 1. The buffer reading carries the unit `"s"` from its type. For a plain numeric value, declare the unit on the instrument, such as `Gauge<Double>("latency", unit: "s")`.
 
 ## Documentation
 

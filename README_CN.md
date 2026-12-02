@@ -8,23 +8,24 @@
 
 [English](README.md) | 简体中文
 
-Telescopium 为 Apple 平台的 Swift 应用提供结构化日志与链路追踪。Swift package 只发布一个 library，第三方依赖为零。
+Telescopium 为 Apple 平台的 Swift 应用提供结构化日志、链路追踪和指标记录。Swift package 只发布一个 library，第三方依赖为零。
 
 - 日志默认写入 Apple 统一日志系统。宿主也可以用自己的 exporter 接收结构化记录。
 - 用 `withSpan` 跟踪同步或异步操作，嵌套请求和抛错都由同一个作用域管理。
 - 在 App 里配置 `OSSignposter`，就能在 Instruments 中看到 span 的起止区间。
+- 用 Counter 记录发生次数，用强类型 Gauge 记录当前读数，由 App 注册的 recorder 统一接收。
 
 ## 安装
 
 需要 Swift tools 6.2 或以上（Xcode 26+）。最低系统版本为 iOS 16、macOS 13、tvOS 16、watchOS 9。
 
-发布 `0.1.0` 标签后，可以在 Xcode 的 **Package Dependencies** 中添加仓库，也可以在 SwiftPM 的包依赖中加入以下声明。
+可以在 Xcode 的 **Package Dependencies** 中添加仓库，也可以在 SwiftPM 的包依赖中加入以下声明。
 
 ```swift
-.package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.1.0")
+.package(url: "https://github.com/Weixi779/Telescopium.git", from: "0.2.0")
 ```
 
-标签发布前，可以用 `.package(path: "../Telescopium")` 引入本地 checkout。两种方式使用同一个 target 依赖。
+使用本地 checkout 时，可以用 `.package(path: "../Telescopium")` 引入本地 checkout。两种方式使用同一个 target 依赖。
 
 ```swift
 .product(name: "Telescopium", package: "Telescopium")
@@ -58,6 +59,33 @@ try withSpan("Decode chapters") { _ in
 这段代码产生两份输出。打开「控制台」（Console），启用 Info 级别的消息，再按 category `Playback` 筛选，可以找到对应日志。默认 exporter 将正文标记为 private，具体可见内容取决于系统日志配置。解码结束时，span exporter 会在标准输出打印 `Decode chapters` 和耗时。
 
 如果还想让每条日志带上当前 span 的 ID，可以按[日志关联示例](docs/logging_CN.md#在打日志时关联当前-span)注册宿主的 enricher。
+
+## 指标
+
+在 App 启动时注册一个 recorder。业务模块可以提前创建 Counter 和 Gauge。每次记录时，指标优先使用初始化时显式传入的 recorder，否则读取 App 当前注册的 recorder。两者都缺省时，这次测量会被丢弃。
+
+```swift
+import Telescopium
+
+struct ConsoleMetrics: MetricRecording {
+    func record(_ record: MetricRecord) { print(record.name, record.value, record.unit ?? "") }
+}
+
+struct BufferSeconds: UnitMetricValue {
+    static let unit = "s"
+    let seconds: Double
+    var metricNumber: MetricNumber { .double(seconds) }
+}
+
+let retries = Counter("retries", category: "Playback")
+let buffer = Gauge<BufferSeconds>("buffer", category: "Playback")
+Metric.register(recorder: ConsoleMetrics())
+
+retries.increment(metadata: ["reason": "timeout"])
+buffer.record(BufferSeconds(seconds: 2.5))
+```
+
+接收端依次收到 `.counterIncrement(.one)` 和 `.gauge(.double(2.5))`。增量的 `rawValue` 是 `Int64` 类型的 1。缓冲水位的单位 `"s"` 来自 `BufferSeconds`。使用普通数值类型时，可以在指标上声明单位，例如 `Gauge<Double>("latency", unit: "s")`。
 
 ## 文档
 
