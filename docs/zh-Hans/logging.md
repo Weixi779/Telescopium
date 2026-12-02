@@ -1,6 +1,6 @@
 # 日志
 
-[English](logging.md) · [文档首页](../README_CN.md#文档)
+[English](../en/logging.md) · [文档首页](README.md)
 
 业务模块持有自己的 `Logger`，App 负责组装处理步骤和选择出口。使用默认配置时，创建 logger 后就可以把日志写入 Apple 统一日志系统。
 
@@ -8,7 +8,7 @@
 
 `Logger(category:)` 同时接受 `String` 和日志、追踪共用的 `TelemetryCategory`。业务可以把 `static let playback: TelemetryCategory = "playback"` 放在已有的业务类型上，也可以放在 `TelemetryCategory` 的 extension 里。新日志、span 和采样规则都会去掉分类的首尾空白，全空白使用 `Default`。已存记录在解码和重新编码时保留分类原文。
 
-`Logger.defaultCategory` 和 `LogRecord.category` 都是 `TelemetryCategory`，可直接用 `record.category == Logger.defaultCategory` 比较。从 0.1.0 或 0.2.0 迁移时，将这两个值交给字符串 API 的地方改取 `.rawValue`。原有的 `Logger(category:)` 调用仍然有效，持久化记录的分类仍编码为单个字符串，旧记录可直接解码。
+`Logger.defaultCategory` 和 `LogRecord.category` 的类型都是 `TelemetryCategory`，可用 `record.category == Logger.defaultCategory` 直接比较。传给字符串 API 时取 `record.category.rawValue`。
 
 ```swift
 import Telescopium
@@ -42,11 +42,13 @@ Logger 在初始化和单次调用时都接受 `[String: Any]`。在交给 enric
 
 转换会跳过不支持的值，包括 `Decimal`、超出 `Int64` 范围的整数，以及 Foundation 容器中的循环引用。其余数组元素保持相对顺序。Debug 构建会记录被跳过的值所在的路径。手动转换字典用 `Metadata(converting:)`，单个值用 `MetadataValue(converting:)`。
 
-`LogRecord` 遵循 `Equatable` 和 `Codable`。编码时每个 metadata 节点都带有类型标签，例如整数编码为 `{"int":2}`，字节数据编码为 `bytes` 标签下的 Base64 字符串。解码时能还原任意嵌套深度的原始类型。后端有自己的 JSON 格式时，由 exporter 把枚举值映射到对应字段。
+`LogRecord` 遵循 `Equatable` 和 `Codable`。每个 metadata 节点必须恰好包含一个已知的类型标签。例如，整数编码为 `{"int":2}`，字节数据编码为 `bytes` 标签下的 Base64 字符串。解码器按标签还原嵌套值的类型，遇到未知标签或额外的键会报错。后端有自己的 JSON 格式时，由 exporter 把枚举值映射到对应字段。
 
 ## 创建记录前过滤级别
 
 App 可以在启动时配置最低级别，例如 `Log.register(recorder: LogRecorder(minimumLevel: .info))`。由这个 recorder 接收的 `debug` 调用会提前返回，消息插值和本次 metadata 表达式都会跳过。级别通过时，这两个表达式各自在调用线程上同步求值一次。业务必须执行的操作应放在日志表达式外。涉及 `try` 或 `await` 的参数先行计算，再将结果传入 logger。
+
+`error:` 是普通参数。`error: makeError()` 中的函数在进入 logger 前执行。过滤会跳过 `ErrorInfo` 的构造，包括读取错误描述。
 
 内置 recorder 的最低级别默认为 `.debug`。出口列表为空时，它会拒绝所有级别。Apple 统一日志是否启用由末端的 `OSLogExporter` 单独检查。
 
@@ -64,6 +66,8 @@ Log.register(recorder: LogRecorder(enrichers: [.traceParent]))
 `withSpan` 里面发出的日志会保留这个 span 的 `TraceParent`，延后读取记录也能拿到同一个值。在 span 外打日志会保留记录已有的 parent，通常是 `nil`。即使使用只传播上下文的默认 tracer，这个关联也成立。结构化 exporter 可以直接从记录读取两个 ID。
 
 ## 脱敏与导出
+
+脱敏器可以在记录副本上修改正文、metadata 或附带的错误。需要省略错误详情时，在副本上写 `output.error = nil` 即可，记录的位置、分类和时间都会保留。
 
 下面的 App 先移除顶层 `token` 字段，再把同一份结果送到两个出口。其中一个 exporter 只打印 category、级别和 trace ID。
 
@@ -127,9 +131,9 @@ let console = UnifiedLogExporter(messagePrivacy: .public, includeTraceParent: tr
 Log.register(recorder: LogRecorder(enrichers: [.traceParent], exporters: [console]))
 ```
 
-### Xcode 源码跳转与迁移
+### Xcode 源码跳转
 
-业务模块只需 import `Telescopium`，继续写 `logger.debug("parser -> buffer ready")`。默认实参 `#logSite()` 捕获调用处的文件、函数、行列，并在该处生成原生 OSLog 写入指令。实时日志可以直接从 Xcode 控制台跳回这一行。封装 helper 时，在公开入口捕获并原样透传现场。
+业务模块只需 import `Telescopium`，继续写 `logger.debug("parser -> buffer ready")`。默认实参 `#logSite()` 捕获调用处的文件、函数、行列，并在该处生成原生 OSLog 写入指令。在 Debug 构建中，点击实时日志右侧的箭头可以跳回这一行。封装 helper 时，在公开入口捕获并原样透传现场。
 
 ```swift
 func playbackDebug(_ message: @autoclosure () -> String, callSite: LogCallSite = #logSite()) {
@@ -137,12 +141,9 @@ func playbackDebug(_ message: @autoclosure () -> String, callSite: LogCallSite =
 }
 ```
 
-保留调试信息的 Release 构建会在 dSYM 中记录业务源码路径。需要替换构建机路径时，给实际写日志的 target 添加 Swift 编译参数 `-file-prefix-map /absolute/build/root=/src`。
+优化可能合并写入指令，Release 控制台的来源可能显示第 0 行或宏展开的临时文件。记录本身仍保存调用处的文件、函数和行列。保留调试信息的 Release 构建会在 dSYM 中记录业务源码路径。需要替换构建机路径时，给实际写日志的 target 添加 Swift 编译参数 `-file-prefix-map /absolute/build/root=/src`。
 
-- 主 product 构建日志宏时使用 SwiftSyntax。用过实验性 `CallerLocation` trait 的项目需要从 package 依赖中移除它。
-- 将 helper 的 `file:`、`function:`、`line:`、`column:` 参数改为 `callSite:`。用过实验性 writer 的 helper 也改为转发调用现场。持久化或排队时保存 `record.location`。
-- 原有 `LogRecording` 实现迁移到具体的 `LogRecorder`。把 enrichers 移到初始化参数中，用 `Log.register(recorder:)` 注册完整实例。
-- 文件与上传出口实现 `LogExporter.export(_:)`。自定义控制台实现 `CallSiteLogExporter`，在 `export(_:callSite:)` 处理实时日志。根据脱敏后的记录选好 OSLog logger、level 和 privacy，每条调用一次写入方法。下面三种写法对应不同的隐私要求。
+文件与上传出口实现 `LogExporter.export(_:)`。自定义控制台实现 `CallSiteLogExporter`，在 `export(_:callSite:)` 处理实时日志。根据脱敏后的记录选好 OSLog logger、level 和 privacy，每条调用一次写入方法。下面三种写法对应不同的隐私要求。
 
 ```swift
 // Public text
@@ -154,3 +155,19 @@ callSite.write(to: logger, level: level, public: header, private: record.message
 ```
 
 每个重载都要求显式传入正文。private 后段为空时只写 public 前段。如果传入的文本全为空，仍会写一条空日志。
+
+## 播放会话字段
+
+在播放会话开始时创建 logger，让属于这次会话的回调捕获它。即使 A 的回调迟至 B 开始后才执行，日志仍会带上 A 的 session ID。省略显式 recorder 后，这个 logger 在每次调用时仍跟随 App 当前的配置。
+
+<!-- swift-example -->
+```swift
+import Telescopium
+
+func bufferCallback(sessionID: String) -> @Sendable () -> Void {
+    let log = Logger(category: "Playback", metadata: ["playback.session_id": sessionID])
+    return { log.debug("buffer ready") }
+}
+```
+
+结构化出口从 metadata 读取 session ID，App 的控制台出口决定是否显示该字段及其 privacy。需要计时或跨请求传播 trace 时可以创建 span。可选的 `.traceParent` enricher 只复制当前 span 的身份。需要跨回调保留的业务字段可以直接绑定到 logger。

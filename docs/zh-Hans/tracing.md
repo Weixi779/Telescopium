@@ -1,6 +1,6 @@
 # 追踪
 
-[English](tracing.md) · [文档首页](../README_CN.md#文档)
+[English](../en/tracing.md) · [文档首页](README.md)
 
 一个 span 表示一次操作，由启动它的 tracer 负责结束。`TraceScope.current` 携带最内层 span 的身份，在同步调用和异步挂起前后都可读取。
 
@@ -44,9 +44,7 @@ Trace.register(tracer: tracer)
 
 首次结束时，exporter 会在结束调用的线程上同步收到一条完整的 `SpanRecord`。不同 span 可以并发结束。分析经过的时长用 `duration`，对齐其他事件发生的时间用墙钟时间 `startTime` 和 `endTime`。记录还包含操作名称、可选的分类、kind、上下文、可选的父 span ID、有序事件、metadata 和可选的 `ErrorInfo`。记录和事件都遵循 `Codable`、`Equatable`。
 
-后端 SDK 需要创建自己的活跃 span 时，可以实现 `Tracer` 并注册该实现。`startSpan(_:ofKind:parent:)` 收到当前作用域的父上下文，返回遵循 `Span` 的句柄。句柄公开新上下文，并把 `setMetadata`、`addEvent` 转发给 SDK。`endSpan(_:throwing:)` 收到同一具体类型的句柄，操作抛错时还会收到原始错误。[为何从创建时接入](design_CN.md#谁创建活跃-span)
-
-自定义 tracer 需要读取调用方传入的分类时，实现 `startSpan(_:category:ofKind:parent:)`。它的默认实现转发到 `startSpan(_:ofKind:parent:)`，已有 tracer 也可以处理带分类的调用。
+要用后端 SDK 创建活跃 span，实现 `Tracer.startSpan(_:category:ofKind:parent:)`，用传入的操作名、分类、kind 和父上下文启动操作。返回的 `Span` 提供该操作的上下文，并向 SDK 转发 metadata 和事件。`endSpan(_:throwing:)` 收到这个句柄和操作抛出的错误。[为何从创建时接入](design.md#谁创建活跃-span)
 
 ## 在 App 启动时配置根采样
 
@@ -84,11 +82,9 @@ func play(prepareAudio: () async throws -> Void) async throws {
 
 每个根只调用一次 `shouldSample`。内置比例策略按 trace ID 判定，同一 ID 和比例得到相同结果。子 span 继承本地或远端父级的全部 flags 和 `tracestate`，即使子操作用了另一个分类。跳过采集的 span 仍有可供日志和网络传播的上下文。只设置 `rootSampler` 也能把决定传播到下游。`signposted(by:)` 继续按 signposter 的启用状态生成区间。
 
-`withSpan("Play")` 和 `Logger()` 共用 `TelemetryCategory.default`（`"Default"`）。采样表里的 `.default` 规则会命中省略分类的根，全空白分类也会命中 `.default`。`" playback "` 和 `"playback"` 命中同一条规则。多个配置键归到同一分类时，优先选用规范拼写。只有带空白的拼写时，按原文的字典序取第一项。显式传 `category: nil` 则走 `CategorySampler` 的 fallback。Exporter 可以从 `SpanRecord.category` 读取每个 span 自己的分类，即使子操作和父级属于不同模块。旧记录的分类原文在解码和重新编码时保留，缺少分类字段时解码为 `nil`。
+`withSpan("Play")` 和 `Logger()` 共用 `TelemetryCategory.default`（`"Default"`）。采样表里的 `.default` 规则会命中省略分类的根，全空白分类也会命中 `.default`。`" playback "` 和 `"playback"` 命中同一条规则。多个配置键归到同一分类时，优先选用规范拼写。只有带空白的拼写时，按原文的字典序取第一项。显式传 `category: nil` 则走 `CategorySampler` 的 fallback。Exporter 可以从 `SpanRecord.category` 读取每个 span 自己的分类，即使子操作和父级属于不同模块。
 
 `[TelemetryCategory: Double]` 采样率表编码为 JSON 对象，例如 `{"Default":0.01,"playback":0.1}`。App 解码后可以用 `rates.mapValues(ProbabilitySampler.init)` 生成各分类的策略。
-
-从 0.1.0 迁移时，如果保存了旧版同步 `withSpan` 的函数引用，可以用 `{ name, kind, work in try withSpan(name, ofKind: kind, work) }` 适配原签名。普通调用保持原有写法。
 
 ## 跨回调持有 span
 
@@ -194,7 +190,7 @@ func handleRequest(
 }
 ```
 
-Telescopium 接受版本 `00` 的 55 字节小写格式，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`。trace ID 占 32 个十六进制字符，span ID 占 16 个，前导零会保留。任意一个 ID 全零、版本不支持或首尾有空白都会导致解析失败。最后一个字节完整保留 flags。显式配置 sampler 后，根 span 在闭包开始前就带上采样决定。沿用仅传 exporter 的初始化方式时，根的 flags 仍是 `00`，每个 span 都会导出。[W3C Trace Context](https://www.w3.org/TR/trace-context/)
+Telescopium 接受版本 `00` 的 55 字节小写格式，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`。trace ID 占 32 个十六进制字符，span ID 占 16 个，前导零会保留。任意一个 ID 全零、版本不支持或首尾有空白都会导致解析失败。最后一个字节完整保留 flags。显式配置 sampler 后，根 span 在闭包开始前就带上采样决定。只配置 exporter 时，根的 flags 为 `00`，每个 span 都会导出。[W3C Trace Context](https://www.w3.org/TR/trace-context/)
 
 创建新身份可用 `TraceParent.random()`。测试需要可复现的数据时，可以给 `random(using:)` 传入 `SeededRandomNumberGenerator`，它使用 SplitMix64，同一种子会重现同一序列。`TraceParent`、`TraceId`、`SpanId` 和 `TraceState` 均编码为单个字符串。更新供应商状态时，`settingValue(_:forKey:)` 返回新值，并将更新的条目放到最前面，输入无效时返回 `nil`。在已有 32 个条目时新增 key 会淘汰最后一项。
 

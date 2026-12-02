@@ -1,6 +1,6 @@
 # Tracing
 
-[Documentation](../README.md#documentation) · [简体中文](tracing_CN.md)
+[Documentation](README.md) · [简体中文](../zh-Hans/tracing.md)
 
 A span represents one operation. The tracer that starts it owns its end. `TraceScope.current` carries the innermost span's identity through synchronous calls and across suspension points.
 
@@ -44,9 +44,7 @@ Trace.register(tracer: tracer)
 
 The first end delivers one completed `SpanRecord` synchronously on the calling thread. Different spans can finish concurrently. Use `duration` for elapsed time and `startTime` / `endTime` for wall-clock correlation. The record includes the operation name, optional category, kind, context, optional parent span ID, ordered events, metadata, and optional `ErrorInfo`. Both the record and its events support `Codable` and `Equatable`.
 
-If a backend must create its own live span, implement `Tracer` and register that implementation instead. Its `startSpan(_:ofKind:parent:)` receives the parent from the scope. Return a handle conforming to `Span` that exposes the new context and forwards `setMetadata` and `addEvent`. Its `endSpan(_:throwing:)` receives that same concrete handle and the original error, if any. See the [design decision](design.md#who-creates-the-live-span).
-
-To consume the caller's category, implement `startSpan(_:category:ofKind:parent:)` on the tracer. Its default implementation forwards to `startSpan(_:ofKind:parent:)`, so existing tracers can handle categorized calls.
+To create live spans in a backend SDK, implement `Tracer.startSpan(_:category:ofKind:parent:)`. Use the supplied operation name, local category, kind and parent context to start the operation. Return a `Span` that exposes its context and forwards metadata and events. `endSpan(_:throwing:)` receives that handle and any error thrown by the operation. [Who creates the live span?](design.md#who-creates-the-live-span)
 
 ## Configure root sampling at startup
 
@@ -84,11 +82,9 @@ func play(prepareAudio: () async throws -> Void) async throws {
 
 The tracer calls `shouldSample` once per root. A probability policy gives the same decision for the same trace ID and fraction. Children inherit all flags and `tracestate` from their local or remote parent, even if the child uses another category. Skipped spans still carry a context for logging and network propagation. Configuring only `rootSampler` also propagates the decision downstream. The `signposted(by:)` decorator continues to emit intervals whenever its signposter is enabled.
 
-`withSpan("Play")` and `Logger()` share `TelemetryCategory.default` (`"Default"`). An override keyed by `.default` applies to roots that omit the category. A blank category also matches `.default`. Names such as `" playback "` and `"playback"` select the same rule. If several keys match, the exact spelling wins, then the first raw spelling in lexical order. Explicit `category: nil` uses the fallback in `CategorySampler`. Exporters can read each span's own category from `SpanRecord.category`, including on children of a different category. Older records retain their original category spelling, or `nil` if the field is missing.
+`withSpan("Play")` and `Logger()` share `TelemetryCategory.default` (`"Default"`). An override keyed by `.default` applies to roots that omit the category. A blank category also matches `.default`. Names such as `" playback "` and `"playback"` select the same rule. If several keys match, the exact spelling wins, then the first raw spelling in lexical order. Explicit `category: nil` uses the fallback in `CategorySampler`. Exporters can read each span's own category from `SpanRecord.category`, including on children of a different category.
 
 A rate table of type `[TelemetryCategory: Double]` encodes as a JSON object, such as `{"Default":0.01,"playback":0.1}`. The app can decode that table and use `rates.mapValues(ProbabilitySampler.init)` for its overrides.
-
-When migrating a stored 0.1.0 function reference, adapt the previous signature with `{ name, kind, work in try withSpan(name, ofKind: kind, work) }`. Direct calls keep the same syntax.
 
 ## Keep a span across callbacks
 
