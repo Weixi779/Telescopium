@@ -35,7 +35,7 @@ private struct TestSpan: Span {
 private struct TestTracer: Tracer {
     let ended = LockedValue<[(span: TestSpan, error: (any Error)?)]>([])
 
-    func startSpan(_ name: String, ofKind kind: SpanKind, parent: SpanContext?) -> TestSpan {
+    func startSpan(_ name: String, category _: TelemetryCategory?, ofKind kind: SpanKind, parent: SpanContext?) -> TestSpan {
         TestSpan(name: name, kind: kind, parent: parent)
     }
 

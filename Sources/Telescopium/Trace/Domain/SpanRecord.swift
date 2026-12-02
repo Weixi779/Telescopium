@@ -11,7 +11,7 @@ import Foundation
 /// A snapshot of a completed span for export.
 public struct SpanRecord: Sendable, Equatable, Codable {
     public let name: String
-    /// This span's local category. Records decoded from older payloads have nil here.
+    /// This span's local category. A missing category decodes as nil.
     public let category: TelemetryCategory?
     public let kind: SpanKind
     public let context: SpanContext

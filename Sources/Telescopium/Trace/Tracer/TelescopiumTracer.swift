@@ -25,10 +25,6 @@ public struct TelescopiumTracer: Tracer {
         self.rootSampler = rootSampler
     }
 
-    public func startSpan(_ name: String, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
-        startSpan(name, category: .default, ofKind: kind, parent: parent)
-    }
-
     public func startSpan(_ name: String, category: TelemetryCategory?, ofKind kind: SpanKind, parent: SpanContext?) -> TelescopiumSpan {
         let context = parent?.child() ?? rootContext(name: name, category: category, kind: kind)
         guard exporter != nil, rootSampler == nil || context.traceParent.isSampled else {

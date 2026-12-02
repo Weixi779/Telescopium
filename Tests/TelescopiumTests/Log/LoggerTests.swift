@@ -219,25 +219,30 @@ struct LoggerTests {
         #expect(newRecord.category.rawValue == "Playback")
     }
 
-    @Test("Logger struct initialization with string category")
-    func testLoggerInitWithString() async throws {
-        let logger = Logger(category: "TestCategory")
-        logger.info("Test initialization")
-    }
+    @Test func replayRedactorCanRemoveAnErrorAndPreserveArchivedFields() throws {
+        struct RemoveError: LogRedactor {
+            func process(_ record: LogRecord) -> LogRecord {
+                var output = record
+                output.error = nil
+                return output
+            }
+        }
 
-    @Test("Logger struct initialization with default category")
-    func testLoggerInitWithDefault() async throws {
-        let logger = Logger()
-        logger.info("Default logger test")
-    }
+        let json = """
+        {"timestamp":0,"level":"error","category":" Playback ","subsystem":"app","message":"Stopped",
+         "error":{"typeName":"PlaybackError","message":"private detail"},
+         "location":{"fileID":"Player","function":"play","line":63,"column":1},
+         "traceParent":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01","metadata":{"session":{"string":"A"}}}
+        """
+        let archived = try JSONDecoder().decode(LogRecord.self, from: Data(json.utf8))
+        let sink = CaptureExporter()
+        LogRecorder(redactors: [RemoveError()], exporters: [sink]).record(archived)
 
-    @Test("Logger methods execute without throwing")
-    func testLoggerMethods() async throws {
-        let logger = Logger()
-
-        logger.debug("Debug message")
-        logger.info("Info message")
-        logger.error("Error message")
+        var expected = archived
+        expected.error = nil
+        #expect(sink.records == [expected])
+        #expect(archived.error?.message == "private detail")
+        #expect(sink.records.first?.category.rawValue == " Playback ")
     }
 
     @Test("Each accepted level evaluates its message and fields exactly once", arguments: LogLevel.allCases)
@@ -299,6 +304,38 @@ struct LoggerTests {
         Logger(category: "Muted").fault("Call \(evaluated())", error: ProbeError(), metadata: ["call": evaluated()])
         #expect(evaluations == 0)
         #expect(redactor.calls.withLock { $0 } == 0)
+    }
+
+    @Test("The error argument is eager and its description is read only for an accepted log")
+    func errorEvaluation() {
+        struct ProbeError: LocalizedError {
+            let descriptions: LockedValue<Int>
+
+            var errorDescription: String? {
+                descriptions.withLock { $0 += 1 }
+                return "buffer unavailable"
+            }
+        }
+
+        let descriptions = LockedValue(0)
+        var expressions = 0
+        func makeError() -> ProbeError {
+            expressions += 1
+            return ProbeError(descriptions: descriptions)
+        }
+
+        let capture = CaptureExporter()
+        let filtered = Logger(recorder: LogRecorder(minimumLevel: .fault, exporters: [capture]))
+        let silent = Logger(recorder: LogRecorder(exporters: []))
+        filtered.error("retry", error: makeError())
+        silent.fault("stop", error: makeError())
+        #expect(expressions == 2)
+        #expect(descriptions.withLock { $0 } == 0)
+
+        filtered.fault("stop", error: makeError())
+        #expect(expressions == 3)
+        #expect(descriptions.withLock { $0 } == 1)
+        #expect(capture.records.map { $0.error?.message } == ["buffer unavailable"])
     }
 
     @Test("Direct recording applies the same threshold before redaction")
@@ -398,7 +435,8 @@ struct LoggerTests {
         let previous = Log.currentRecorder
         defer { Log.register(recorder: previous) }
 
-        let playback = Logger(category: "Playback")
+        let playback = Logger(category: "Playback", metadata: ["playback.session_id": "A"])
+        let lateCallback = { playback.info("Late callback") }
         let first = CaptureExporter()
         let second = CaptureExporter()
         let firstRecorder = LogRecorder(exporters: [first])
@@ -408,14 +446,16 @@ struct LoggerTests {
         playback.info("Before")
         Log.register(recorder: LogRecorder(minimumLevel: .info, exporters: [second]))
         playback.debug("Below the app threshold")
-        playback.info("After")
+        Logger(category: "Playback", metadata: ["playback.session_id": "B"]).info("New session")
+        lateCallback()
         fixed.debug("Fixed")
         Log.register(recorder: LogRecorder(exporters: []))
         playback.info("Silent")
         fixed.info("Still fixed")
 
         #expect(first.records.map(\.message) == ["Before", "Fixed", "Still fixed"])
-        #expect(second.records.map(\.message) == ["After"])
+        #expect(second.records.map(\.message) == ["New session", "Late callback"])
+        #expect(second.records.map { $0.metadata["playback.session_id"] } == [.string("B"), .string("A")])
     }
 
     @Test("Registration during interpolation applies to the next log call")

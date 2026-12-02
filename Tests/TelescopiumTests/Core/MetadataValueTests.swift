@@ -58,6 +58,7 @@ struct MetadataValueTests {
         "Invalid metadata tags and payloads fail decoding",
         arguments: [
             #"{}"#, #"{"other":1}"#, #"{"int":1,"bool":true}"#, #"{"null":false}"#,
+            #"{"int":1,"futureTag":2}"#, #"{"int":1,"0":2}"#, #"{"object":{"field":{"null":null,"other":0}}}"#,
             #"{"array":[{"bytes":"??"}]}"#, #"{"object":{"value":{"double":"oops"}}}"#,
         ],
     )

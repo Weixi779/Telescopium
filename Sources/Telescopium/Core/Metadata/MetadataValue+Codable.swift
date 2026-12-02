@@ -14,6 +14,20 @@ extension MetadataValue: Codable {
         case null, bool, int, double, string, bytes, array, object
     }
 
+    // Preserve unrecognized keys when counting the fields of a metadata node.
+    private struct FieldKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { Int(stringValue) }
+
+        init(stringValue: String) {
+            self.stringValue = stringValue
+        }
+
+        init(intValue: Int) {
+            self.init(stringValue: String(intValue))
+        }
+    }
+
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Tag.self)
         switch self {
@@ -37,38 +51,38 @@ extension MetadataValue: Codable {
     }
 
     public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: Tag.self)
+        let container = try decoder.container(keyedBy: FieldKey.self)
         let keys = container.allKeys
-        guard keys.count == 1, let tag = keys.first else {
+        guard keys.count == 1, let key = keys.first, let tag = Tag(rawValue: key.stringValue) else {
             throw DecodingError.dataCorrupted(
-                .init(codingPath: decoder.codingPath, debugDescription: "Expected one metadata value tag."),
+                .init(codingPath: decoder.codingPath, debugDescription: "Expected exactly one recognized metadata value tag."),
             )
         }
 
         switch tag {
         case .null:
-            guard try container.decodeNil(forKey: tag) else {
-                throw DecodingError.dataCorruptedError(forKey: tag, in: container, debugDescription: "Expected null.")
+            guard try container.decodeNil(forKey: key) else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Expected null.")
             }
             self = .null
         case .bool:
-            self = .bool(try container.decode(Bool.self, forKey: tag))
+            self = .bool(try container.decode(Bool.self, forKey: key))
         case .int:
-            self = .int(try container.decode(Int64.self, forKey: tag))
+            self = .int(try container.decode(Int64.self, forKey: key))
         case .double:
-            self = .double(try container.decode(CodableDouble.self, forKey: tag).value)
+            self = .double(try container.decode(CodableDouble.self, forKey: key).value)
         case .string:
-            self = .string(try container.decode(String.self, forKey: tag))
+            self = .string(try container.decode(String.self, forKey: key))
         case .bytes:
-            let text = try container.decode(String.self, forKey: tag)
+            let text = try container.decode(String.self, forKey: key)
             guard let data = Data(base64Encoded: text) else {
-                throw DecodingError.dataCorruptedError(forKey: tag, in: container, debugDescription: "Invalid Base64.")
+                throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Invalid Base64.")
             }
             self = .bytes(data)
         case .array:
-            self = .array(try container.decode([MetadataValue].self, forKey: tag))
+            self = .array(try container.decode([MetadataValue].self, forKey: key))
         case .object:
-            self = .object(try container.decode(Metadata.self, forKey: tag))
+            self = .object(try container.decode(Metadata.self, forKey: key))
         }
     }
 }
