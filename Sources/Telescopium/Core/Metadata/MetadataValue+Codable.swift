@@ -24,13 +24,7 @@ extension MetadataValue: Codable {
         case .int(let value):
             try container.encode(value, forKey: .int)
         case .double(let value):
-            if value.isNaN {
-                try container.encode("NaN", forKey: .double)
-            } else if value.isInfinite {
-                try container.encode(value.sign == .minus ? "-Infinity" : "Infinity", forKey: .double)
-            } else {
-                try container.encode(value, forKey: .double)
-            }
+            try container.encode(CodableDouble(value), forKey: .double)
         case .string(let value):
             try container.encode(value, forKey: .string)
         case .bytes(let value):
@@ -62,21 +56,7 @@ extension MetadataValue: Codable {
         case .int:
             self = .int(try container.decode(Int64.self, forKey: tag))
         case .double:
-            if let spelling = try? container.decode(String.self, forKey: tag) {
-                switch spelling {
-                case "NaN": self = .double(.nan)
-                case "Infinity": self = .double(.infinity)
-                case "-Infinity": self = .double(-.infinity)
-                default:
-                    throw DecodingError.dataCorruptedError(
-                        forKey: tag,
-                        in: container,
-                        debugDescription: "Unknown nonfinite double spelling.",
-                    )
-                }
-            } else {
-                self = .double(try container.decode(Double.self, forKey: tag))
-            }
+            self = .double(try container.decode(CodableDouble.self, forKey: tag).value)
         case .string:
             self = .string(try container.decode(String.self, forKey: tag))
         case .bytes:
