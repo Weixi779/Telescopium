@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Telescopium</title>
+  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#D8E2EC" d="m32 79 15-22 16 22"/>
+    <g transform="rotate(-32 48 48)">
+      <path stroke="#D8E2EC" d="M26 45h-9v7h9m0-8 39-5v19l-39-5z"/>
+      <path stroke="#E09145" d="M65 37h6a2 2 0 0 1 2 2v19a2 2 0 0 1-2 2h-6z"/>
+    </g>
+  </g>
+</svg>
